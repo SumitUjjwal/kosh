@@ -1,6 +1,6 @@
 # Kosh — offline expense tracker for Android
 
-Kosh reads your bank / UPI transaction **SMS** and **email-app notifications** (Gmail, Outlook, Samsung Email),
+Kosh reads your bank / UPI transaction **SMS** and **email-app notifications** (Gmail, Outlook, and other email apps),
 parses them on-device, auto-categorizes spends, and asks you to tag anything it can't categorize.
 It is **Android-only**, **offline-only** (no internet permission) and stores everything in a
 **SQLCipher AES-256 encrypted Room database** whose key is protected by the Android Keystore.
@@ -58,7 +58,7 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # or set ANDROID_H
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Installing on a Samsung phone (Android 13+)
+## Installing on Android (Android 13+)
 
 1. Sideload the APK.
 2. If the SMS or Notification access toggles are greyed out: **App info → ⋮ → Allow restricted settings**.
