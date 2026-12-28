@@ -16,8 +16,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_USER_HOME: ${{ runner.temp }}/android-home
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -42,6 +40,8 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          ANDROID_USER_HOME="${RUNNER_TEMP}/android-home"
+          echo "ANDROID_USER_HOME=${ANDROID_USER_HOME}" >> "$GITHUB_ENV"
           if [ -z "${DEBUG_KEYSTORE_BASE64}" ]; then
             echo "DEBUG_KEYSTORE_BASE64 is empty. Add the DEBUG_KEYSTORE_BASE64 repository secret so CI signs every APK with the same persistent debug keystore."
             exit 1
