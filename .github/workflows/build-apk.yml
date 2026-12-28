@@ -72,25 +72,56 @@ jobs:
         run: |
           set -euo pipefail
           notes="Automated arm64-v8a debug build from commit ${{ github.sha }} (${{ github.ref_name }})."
-          if gh release view latest-debug >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/latest-debug" >/dev/null 2>&1; then
-            if git ls-remote --exit-code --tags origin "refs/tags/latest-debug" >/dev/null 2>&1; then
-              gh api \
-                --method PATCH \
-                -H "Accept: application/vnd.github+json" \
-                "/repos/${GITHUB_REPOSITORY}/git/refs/tags/latest-debug" \
-                -f sha="${GITHUB_SHA}" \
-                -F force=true
+          tag_ref="/repos/${GITHUB_REPOSITORY}/git/refs/tags/latest-debug"
+          tag_exists=0
+          if gh api -H "Accept: application/vnd.github+json" "$tag_ref" >/dev/null 2>&1; then
+            tag_exists=1
+          fi
+          release_exists=0
+          if gh release view latest-debug >/dev/null 2>&1; then
+            release_exists=1
+          fi
+
+          if [ "$tag_exists" -eq 1 ]; then
+            gh api \
+              --method PATCH \
+              -H "Accept: application/vnd.github+json" \
+              "$tag_ref" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true
+          elif [ "$release_exists" -eq 1 ]; then
+            gh api \
+              --method POST \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/latest-debug" \
+              -f sha="${GITHUB_SHA}"
+          fi
+
+          if [ "$tag_exists" -eq 1 ] || [ "$release_exists" -eq 1 ]; then
+            remote_sha="$(gh api -H "Accept: application/vnd.github+json" "$tag_ref" --jq '.object.sha')"
+            if [ "$remote_sha" != "${GITHUB_SHA}" ]; then
+              echo "latest-debug points at ${remote_sha}, expected ${GITHUB_SHA}"
+              exit 1
             fi
-            if gh release view latest-debug >/dev/null 2>&1; then
-              gh release edit latest-debug \
-                --title "Latest Debug APK" \
-                --notes "$notes" \
-                --prerelease \
-                --target "${GITHUB_SHA}"
-              gh release upload latest-debug kosh-arm64-debug.apk --clobber
-            else
-              gh release create latest-debug kosh-arm64-debug.apk --prerelease --title "Latest Debug APK" --notes "$notes" --verify-tag
-            fi
+          fi
+
+          if [ "$release_exists" -eq 1 ]; then
+            gh release edit latest-debug \
+              --title "Latest Debug APK" \
+              --notes "$notes" \
+              --prerelease \
+              --draft=false \
+              --target "${GITHUB_SHA}"
+            gh release upload latest-debug kosh-arm64-debug.apk --clobber
+          elif [ "$tag_exists" -eq 1 ]; then
+            gh release create latest-debug kosh-arm64-debug.apk --prerelease --title "Latest Debug APK" --notes "$notes" --verify-tag
           else
             gh release create latest-debug kosh-arm64-debug.apk --prerelease --title "Latest Debug APK" --notes "$notes"
+          fi
+
+          remote_sha="$(gh api -H "Accept: application/vnd.github+json" "$tag_ref" --jq '.object.sha')"
+          if [ "$remote_sha" != "${GITHUB_SHA}" ]; then
+            echo "latest-debug points at ${remote_sha}, expected ${GITHUB_SHA}"
+            exit 1
           fi
