@@ -35,8 +35,23 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
+      - name: Restore persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEBUG_KEYSTORE_BASE64}" ]; then
+            echo "DEBUG_KEYSTORE_BASE64 is empty. Add the DEBUG_KEYSTORE_BASE64 repository secret so CI signs every APK with the same persistent debug keystore."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 --decode > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey >/dev/null
+
       - name: Build arm64 debug APK
-        run: ./gradlew assembleDebug -PabiFilter=arm64-v8a
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: ./gradlew assembleDebug -PabiFilter=arm64-v8a -PversionCode=$((1 + GITHUB_RUN_NUMBER))
 
       - name: Copy APK
         run: cp app/build/outputs/apk/debug/app-debug.apk kosh-arm64-debug.apk

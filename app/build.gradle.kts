@@ -13,7 +13,7 @@ android {
         applicationId = "com.sumitujjwal.kosh"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         (findProperty("abiFilter") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.let {
