@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -56,7 +55,7 @@ fun ColorSwatchRow(selected: Int, onSelect: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CategoryCatalog.palette.forEachIndexed { i, c ->
             Box(
-                Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                Modifier.size(28.dp).clip(CircleShape).background(categorySwatch(c))
                     .then(if (i == selected) Modifier.border(2.dp, palette.ink, CircleShape) else Modifier)
                     .clickable { onSelect(i) },
             )

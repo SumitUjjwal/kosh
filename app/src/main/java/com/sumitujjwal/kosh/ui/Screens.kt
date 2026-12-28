@@ -11,6 +11,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,14 +36,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.sumitujjwal.kosh.data.db.TransactionEntity
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
@@ -101,7 +112,6 @@ fun MonthSwitcher(
         selection = selection,
         current = current,
         onChange = onChange,
-        showSeal = false,
         searchOpen = false,
         onSearchToggle = {},
         modifier = modifier,
@@ -135,6 +145,8 @@ fun PulseScreen(
     onSelectionChange: (MonthSelection) -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
+    searchOpen: Boolean,
+    onSearchOpenChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
     onSelect: (TransactionEntity) -> Unit,
     padding: PaddingValues,
@@ -143,14 +155,23 @@ fun PulseScreen(
     val catalog = LocalCategoryCatalog.current
     val current = remember { Periods.currentMonth() }
     var filter by remember { mutableStateOf(ModeFilter.ALL) }
-    var searchOpen by remember { mutableStateOf(query.isNotBlank()) }
     val searching = query.isNotBlank()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var heldDay by remember { mutableStateOf<LocalDate?>(null) }
+    var flashDay by remember { mutableStateOf<LocalDate?>(null) }
     val pendingTxns = transactions.filter { it.status == "PENDING_REVIEW" }
     val pendingAmount = pendingTxns.sumOf { it.amountPaise }
     val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
     val today = remember { LocalDate.now(ZoneId.systemDefault()) }
     val months = remember(transactions, current) {
         monthChoices(current, transactions.minOfOrNull { Periods.monthOf(it.timestamp) })
+    }
+    LaunchedEffect(flashDay) {
+        if (flashDay != null) {
+            delay(420)
+            flashDay = null
+        }
     }
 
     MonthAnimated(selection) { shown ->
@@ -168,7 +189,23 @@ fun PulseScreen(
         }
         val maxDay = max(1L, daySpend.values.maxOrNull() ?: 1L)
 
+        val dayHeaderIndex = buildMap {
+            var index = 1
+            if (searchOpen || searching) index++
+            if (searching) index++
+            else {
+                index++
+                if (pendingCount > 0) index++
+            }
+            if (visible.isEmpty()) index++
+            grouped.forEach { (day, list) ->
+                put(day, index)
+                index += 1 + list.size
+            }
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(padding).background(palette.paper)
                 .monthSwipe(shown, current, onSelectionChange),
             contentPadding = PaddingValues(bottom = 96.dp),
@@ -178,11 +215,11 @@ fun PulseScreen(
                     selection = shown,
                     current = current,
                     onChange = onSelectionChange,
-                    showSeal = true,
                     searchOpen = searchOpen,
                     onSearchToggle = {
-                        searchOpen = !searchOpen
-                        if (!searchOpen) onQueryChange("")
+                        val next = !searchOpen
+                        onSearchOpenChange(next)
+                        if (!next) onQueryChange("")
                     },
                     months = months,
                 )
@@ -206,7 +243,24 @@ fun PulseScreen(
                         Spacer(Modifier.height(8.dp))
                         HeroAmount(spent)
                         Spacer(Modifier.height(18.dp))
-                        CadenceStrip(cadenceDays, daySpend, maxDay)
+                        CadenceStrip(
+                            days = cadenceDays,
+                            daySpend = daySpend,
+                            maxDay = maxDay,
+                            highlightedDay = heldDay ?: flashDay,
+                            callout = heldDay?.let { day ->
+                                "${cadenceCalloutDate(day)} · ${Money.format(daySpend[day] ?: 0L, withDecimals = true)}"
+                            },
+                            onDayTap = { day ->
+                                val index = dayHeaderIndex[day]
+                                if (index != null) {
+                                    scope.launch { listState.animateScrollToItem(index) }
+                                } else {
+                                    flashDay = day
+                                }
+                            },
+                            onDayHold = { heldDay = it },
+                        )
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(cadenceStartLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
                             Text(if (shown.month == current || shown.isAllTime) "Today" else cadenceEndLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
@@ -280,33 +334,77 @@ private fun CadenceStrip(
     days: List<LocalDate>,
     daySpend: Map<LocalDate, Long>,
     maxDay: Long,
+    highlightedDay: LocalDate?,
+    callout: String?,
+    onDayTap: (LocalDate) -> Unit,
+    onDayHold: (LocalDate?) -> Unit,
 ) {
     val palette = LocalKoshPalette.current
+    val haptics = LocalHapticFeedback.current
     var entered by remember(days) { mutableStateOf(false) }
     LaunchedEffect(days) { entered = true }
-    Row(
-        Modifier.fillMaxWidth().height(58.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        days.forEach { day ->
-            val amount = daySpend[day] ?: 0L
-            val fraction = if (amount == 0L) 0.08f else (amount.toFloat() / maxDay.toFloat()).coerceIn(0.12f, 1f)
-            val animated by animateFloatAsState(
-                targetValue = if (entered) fraction else 0.08f,
-                animationSpec = tween(480, easing = FastOutSlowInEasing),
-                label = "cadence-$day",
+    Column(Modifier.fillMaxWidth()) {
+        if (callout != null) {
+            Text(
+                callout,
+                style = KoshType.name.copy(fontSize = 13.5.sp),
+                color = palette.ink,
+                modifier = Modifier.padding(bottom = 8.dp),
             )
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(animated)
-                    .clip(RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
-                    .background(palette.barIdle),
-            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .pointerInput(days) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val day = cadenceDayAt(days, down.position.x, size.width.toFloat())
+                        val upBeforeLongPress = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation()
+                        }
+                        if (upBeforeLongPress == null) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDayHold(day)
+                            waitForUpOrCancellation()
+                            onDayHold(null)
+                        } else {
+                            onDayTap(day)
+                        }
+                    }
+                },
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            days.forEach { day ->
+                val amount = daySpend[day] ?: 0L
+                val fraction = if (amount == 0L) 0.08f else (amount.toFloat() / maxDay.toFloat()).coerceIn(0.12f, 1f)
+                val animated by animateFloatAsState(
+                    targetValue = if (entered) fraction else 0.08f,
+                    animationSpec = tween(480, easing = FastOutSlowInEasing),
+                    label = "cadence-$day",
+                )
+                val highlighted = highlightedDay == day
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(animated)
+                        .clip(RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
+                        .background(if (highlighted) palette.ink else palette.barIdle),
+                )
+            }
         }
     }
 }
+
+private fun cadenceDayAt(days: List<LocalDate>, x: Float, width: Float): LocalDate {
+    if (days.isEmpty() || width <= 0f) return LocalDate.now()
+    val index = ((x / width) * days.size).toInt().coerceIn(0, days.lastIndex)
+    return days[index]
+}
+
+private fun cadenceCalloutDate(day: LocalDate): String =
+    day.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
 
 @Composable
 private fun ModeSplit(
@@ -401,12 +499,13 @@ fun InsightsScreen(
     padding: PaddingValues,
     query: String = "",
     onQueryChange: (String) -> Unit = {},
+    searchOpen: Boolean = false,
+    onSearchOpenChange: (Boolean) -> Unit = {},
     onSelect: (TransactionEntity) -> Unit = {},
 ) {
     val palette = LocalKoshPalette.current
     val catalog = LocalCategoryCatalog.current
     val current = remember { Periods.currentMonth() }
-    var searchOpen by remember { mutableStateOf(query.isNotBlank()) }
     val searching = query.isNotBlank()
     val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
     val months = remember(transactions, current) {
@@ -451,11 +550,11 @@ fun InsightsScreen(
                     selection = shown,
                     current = current,
                     onChange = onSelectionChange,
-                    showSeal = false,
                     searchOpen = searchOpen,
                     onSearchToggle = {
-                        searchOpen = !searchOpen
-                        if (!searchOpen) onQueryChange("")
+                        val next = !searchOpen
+                        onSearchOpenChange(next)
+                        if (!next) onQueryChange("")
                     },
                     months = months,
                 )
@@ -502,7 +601,7 @@ fun InsightsScreen(
                 }
                 items(byCategory) { (cat, amount) ->
                     val share = ((amount * 100) / total).toInt()
-                    val barColor = catalog.byId(cat)?.color?.let { androidx.compose.ui.graphics.Color(it) } ?: palette.forest
+                    val barColor = categoryBarColor(catalog.byId(cat)?.color)
                     var entered by remember(shown, cat) { mutableStateOf(false) }
                     LaunchedEffect(shown, cat) { entered = true }
                     val width by animateFloatAsState(

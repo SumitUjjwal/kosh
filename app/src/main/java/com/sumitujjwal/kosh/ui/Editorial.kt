@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
@@ -142,19 +145,36 @@ fun SansAmount(
 
 data class MonoTone(val bg: Color, val fg: Color)
 
-fun categoryBadgeTone(color: Long, palette: KoshPalette): MonoTone {
+data class CategoryTone(
+    val swatch: Color,
+    val badgeBg: Color,
+    val badgeFg: Color,
+    val bar: Color,
+)
+
+fun categoryTone(color: Long, palette: KoshPalette): CategoryTone {
     val base = Color(color)
     return if (palette.isDark) {
-        MonoTone(
-            bg = lerp(palette.paper, base, 0.30f),
-            fg = lerp(base, Color.White, 0.38f),
+        val lifted = lerp(base, Color(0xFFF6F3EC), 0.28f)
+        CategoryTone(
+            swatch = lifted,
+            badgeBg = lerp(palette.paper, base, 0.46f),
+            badgeFg = lifted,
+            bar = lifted,
         )
     } else {
-        MonoTone(
-            bg = lerp(palette.paper, base, 0.24f),
-            fg = lerp(base, palette.ink, 0.42f),
+        CategoryTone(
+            swatch = base,
+            badgeBg = lerp(palette.paper, base, 0.30f),
+            badgeFg = base,
+            bar = base,
         )
     }
+}
+
+fun categoryBadgeTone(color: Long, palette: KoshPalette): MonoTone {
+    val tone = categoryTone(color, palette)
+    return MonoTone(tone.badgeBg, tone.badgeFg)
 }
 
 @Composable
@@ -162,6 +182,15 @@ fun monogramTone(categoryColor: Long?, uncategorized: Boolean = false): MonoTone
     val p = LocalKoshPalette.current
     if (uncategorized || categoryColor == null) return MonoTone(p.monoOchBg, p.monoOchFg)
     return categoryBadgeTone(categoryColor, p)
+}
+
+@Composable
+fun categorySwatch(color: Long): Color = categoryTone(color, LocalKoshPalette.current).swatch
+
+@Composable
+fun categoryBarColor(color: Long?): Color {
+    val palette = LocalKoshPalette.current
+    return color?.let { categoryTone(it, palette).bar } ?: palette.forest
 }
 
 @Composable
@@ -240,7 +269,6 @@ fun MonthHeader(
     selection: MonthSelection,
     current: YearMonth,
     onChange: (MonthSelection) -> Unit,
-    showSeal: Boolean,
     searchOpen: Boolean,
     onSearchToggle: () -> Unit,
     modifier: Modifier = Modifier,
@@ -256,21 +284,12 @@ fun MonthHeader(
                 Text(monthName, style = KoshType.month, color = palette.ink)
                 Text(yearLabel, style = KoshType.year, color = palette.muted, modifier = Modifier.padding(top = 6.dp))
             }
-            Row(
-                Modifier.padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (showSeal) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(palette.forest))
-                }
-                Icon(
-                    painterResource(R.drawable.ic_search),
-                    contentDescription = if (searchOpen) "Close search" else "Search",
-                    tint = palette.ink,
-                    modifier = Modifier.size(20.dp).editorialClickable(onClick = onSearchToggle),
-                )
-            }
+            Icon(
+                painterResource(R.drawable.ic_search),
+                contentDescription = if (searchOpen) "Close search" else "Search",
+                tint = palette.ink,
+                modifier = Modifier.padding(top = 12.dp).size(20.dp).editorialClickable(onClick = onSearchToggle),
+            )
         }
         MonthStrip(selection = selection, current = current, onChange = onChange, months = months)
     }
@@ -287,28 +306,54 @@ fun MonthStrip(
     val chips = listOf<YearMonth?>(null) + months
     val selectedIndex = if (selection.isAllTime) 0 else (months.indexOf(selection.month).takeIf { it >= 0 }?.plus(1) ?: 0)
     val listState = rememberLazyListState()
+    val fadeStart by remember {
+        derivedStateOf { listState.canScrollBackward }
+    }
+    val fadeEnd by remember {
+        derivedStateOf { listState.canScrollForward }
+    }
     LaunchedEffect(selectedIndex) {
         listState.animateScrollToItem(selectedIndex.coerceAtLeast(0))
     }
-    LazyRow(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-        contentPadding = PaddingValues(horizontal = 26.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        itemsIndexed(chips) { _, month ->
-            val selected = if (month == null) selection.isAllTime else selection.month == month
-            val label = month?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "All time"
+    Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 26.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(chips) { _, month ->
+                val selected = if (month == null) selection.isAllTime else selection.month == month
+                val label = month?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "All time"
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (selected) palette.fill else Color.Transparent)
+                        .border(1.dp, if (selected) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
+                        .editorialClickable { onChange(MonthSelection(month)) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(label, style = KoshType.pill, color = if (selected) palette.onFill else palette.muted)
+                }
+            }
+        }
+        if (fadeStart) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) palette.fill else Color.Transparent)
-                    .border(1.dp, if (selected) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
-                    .editorialClickable { onChange(MonthSelection(month)) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            ) {
-                Text(label, style = KoshType.pill, color = if (selected) palette.onFill else palette.muted)
-            }
+                    .align(Alignment.CenterStart)
+                    .width(36.dp)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(palette.paper, palette.paper.copy(alpha = 0f)))),
+            )
+        }
+        if (fadeEnd) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(36.dp)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(palette.paper.copy(alpha = 0f), palette.paper))),
+            )
         }
     }
 }

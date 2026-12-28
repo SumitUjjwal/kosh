@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -285,7 +287,7 @@ fun VaultScreen(
 
     if (showPermissions) {
         KoshModalSheet(onDismissRequest = { showPermissions = false }) {
-            Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 28.dp)) {
+            Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
                 Text("Permissions", style = KoshType.binTitle, color = palette.ink)
                 Text("Kosh captures spends on this phone and never uses the network.", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
                 PermissionLine("SMS access", "Read bank and UPI transaction SMS", smsOk) {
@@ -338,7 +340,7 @@ fun VaultScreen(
                             Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(c.color)))
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(categorySwatch(c.color)))
                             Spacer(Modifier.width(12.dp))
                             Text(c.label, style = KoshType.name, color = palette.ink, modifier = Modifier.weight(1f))
                             if (c.custom) {

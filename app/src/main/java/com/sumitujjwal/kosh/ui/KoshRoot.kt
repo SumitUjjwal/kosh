@@ -1,6 +1,10 @@
 package com.sumitujjwal.kosh.ui
 
+import android.app.Activity
 import android.net.Uri
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -29,15 +33,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +75,6 @@ private enum class Tab(val label: String, val icon: Int) {
     VAULT("Vault", R.drawable.ic_vault),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
     var tab by remember { mutableStateOf(if (openReview) Tab.REVIEW else Tab.PULSE) }
@@ -94,6 +96,9 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
     var merchantSheet by remember { mutableStateOf<String?>(null) }
     var exportFormat by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var pulseSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var insightsSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var lastBackAt by remember { mutableLongStateOf(0L) }
     val currentMonth = remember { Periods.currentMonth() }
     var pulseMonth by remember { mutableStateOf<String?>(currentMonth.toString()) }
     var insightsMonth by remember { mutableStateOf<String?>(currentMonth.toString()) }
@@ -117,13 +122,36 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
     }
 
     val overlay = remember { OverlayController() }
+    val searchOpen = when (tab) {
+        Tab.PULSE -> pulseSearchOpen || query.isNotBlank()
+        Tab.INSIGHTS -> insightsSearchOpen || query.isNotBlank()
+        else -> false
+    }
+    BackHandler(enabled = !overlay.active) {
+        when {
+            searchOpen -> {
+                pulseSearchOpen = false
+                insightsSearchOpen = false
+                query = ""
+            }
+            tab != Tab.PULSE -> tab = Tab.PULSE
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackAt <= 2_000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackAt = now
+                    Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     CompositionLocalProvider(
         LocalCategoryCatalog provides catalog,
         LocalOverlayController provides overlay,
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(palette.paper).overlayBlur()) {
         Scaffold(
-            modifier = Modifier.overlayBlur(),
             containerColor = palette.paper,
             bottomBar = {
                 EditorialNav(
@@ -166,6 +194,8 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                     onSelectionChange = { pulseMonth = it.month?.toString() },
                     query = query,
                     onQueryChange = { query = it },
+                    searchOpen = pulseSearchOpen,
+                    onSearchOpenChange = { pulseSearchOpen = it },
                     onOpenReview = { tab = Tab.REVIEW },
                     onSelect = { selectedId = it.id },
                     padding = padding,
@@ -178,6 +208,8 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                     padding = padding,
                     query = query,
                     onQueryChange = { query = it },
+                    searchOpen = insightsSearchOpen,
+                    onSearchOpenChange = { insightsSearchOpen = it },
                     onSelect = { selectedId = it.id },
                 )
                 Tab.REVIEW -> ReviewScreen(
@@ -223,10 +255,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
         }
 
         if (showAdd) {
-            KoshModalSheet(
-                onDismissRequest = { showAdd = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            ) {
+            KoshModalSheet(onDismissRequest = { showAdd = false }) {
                 ManualEntrySheet(
                     onSave = { amount, merchant, cat, instrument, note, direction ->
                         vm.addManual(amount, merchant, cat, instrument, note, direction)
@@ -265,10 +294,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
         val selected = selectedId?.let { id -> (transactions + pending).firstOrNull { it.id == id } }
         if (selectedId != null && selected == null) selectedId = null
         selected?.let { txn ->
-            KoshModalSheet(
-                onDismissRequest = { selectedId = null },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            ) {
+            KoshModalSheet(onDismissRequest = { selectedId = null }) {
                 TransactionDetailSheet(
                     txn = txn,
                     onConfirm = { c, m, learn -> vm.confirm(txn.id, c, m, learn) },
@@ -425,7 +451,7 @@ fun ManualEntrySheet(
     val display = amount.ifBlank { "0" }
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 26.dp).padding(bottom = 18.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 26.dp).padding(bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.width(220.dp)) {

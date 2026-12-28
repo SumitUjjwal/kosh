@@ -38,28 +38,28 @@ class CategoryCatalog(custom: List<CategoryOption> = emptyList()) {
 
     companion object {
         val palette: List<Long> = listOf(
-            0xFFE57373, 0xFFFFB74D, 0xFFFFF176, 0xFF81C784, 0xFF4DD0E1,
-            0xFF64B5F6, 0xFF9575CD, 0xFFF06292, 0xFFA1887F, 0xFF90A4AE,
+            0xFFB85A52, 0xFFC17A3A, 0xFFA78432, 0xFF4F7F58, 0xFF3A7E7C,
+            0xFF3F6F8C, 0xFF6E5684, 0xFFB05670, 0xFF8A6A58, 0xFF4E6574,
         )
 
         private val builtInColors: Map<Category, Long> = mapOf(
-            Category.FOOD to 0xFFFFB74D,
-            Category.GROCERIES to 0xFF81C784,
-            Category.TRAVEL to 0xFF64B5F6,
-            Category.SHOPPING to 0xFFF06292,
-            Category.BILLS to 0xFFFFF176,
-            Category.HEALTH to 0xFFE57373,
-            Category.ENTERTAINMENT to 0xFF9575CD,
-            Category.PERSONAL_CARE to 0xFF4DD0E1,
-            Category.RENT to 0xFFA1887F,
-            Category.EDUCATION to 0xFF90A4AE,
-            Category.TRANSFER to 0xFF78909C,
-            Category.INCOME to 0xFF66BB6A,
-            Category.OTHER to 0xFFB0BEC5,
+            Category.FOOD to 0xFFC17A3A,
+            Category.GROCERIES to 0xFF4F7F58,
+            Category.TRAVEL to 0xFF3F6F8C,
+            Category.SHOPPING to 0xFFB05670,
+            Category.BILLS to 0xFFA78432,
+            Category.HEALTH to 0xFFB85A52,
+            Category.ENTERTAINMENT to 0xFF6E5684,
+            Category.PERSONAL_CARE to 0xFF3A7E7C,
+            Category.RENT to 0xFF8A6A58,
+            Category.EDUCATION to 0xFF4E6574,
+            Category.TRANSFER to 0xFF5A6874,
+            Category.INCOME to 0xFF2F6F56,
+            Category.OTHER to 0xFF7A746C,
         )
 
         val builtIns: List<CategoryOption> = Category.entries.map {
-            CategoryOption(it.id, it.label, it.emoji, builtInColors[it] ?: 0xFFB0BEC5, custom = false)
+            CategoryOption(it.id, it.label, it.emoji, builtInColors[it] ?: 0xFF7A746C, custom = false)
         }
 
         fun colorFor(index: Int): Long = palette[((index % palette.size) + palette.size) % palette.size]
