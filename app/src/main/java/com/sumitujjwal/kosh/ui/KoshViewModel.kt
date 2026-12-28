@@ -9,6 +9,7 @@ import com.sumitujjwal.kosh.data.db.MerchantRuleEntity
 import com.sumitujjwal.kosh.data.db.ParserTemplateEntity
 import com.sumitujjwal.kosh.data.db.TransactionEntity
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
+import com.sumitujjwal.kosh.domain.model.Direction
 import com.sumitujjwal.kosh.domain.model.InstrumentType
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
 import com.sumitujjwal.kosh.ingest.SmsBackfill
@@ -46,7 +47,14 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
 
     val encrypted: Boolean get() = com.sumitujjwal.kosh.data.db.KoshDatabase.encrypted
 
-    fun addManual(amountPaise: Long, merchant: String, categoryId: String?, instrument: InstrumentType, note: String?) {
+    fun addManual(
+        amountPaise: Long,
+        merchant: String,
+        categoryId: String?,
+        instrument: InstrumentType,
+        note: String?,
+        direction: Direction = Direction.DEBIT,
+    ) {
         viewModelScope.launch {
             repo.addManual(
                 ManualExpense(
@@ -56,6 +64,7 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
                     instrumentType = instrument,
                     timestamp = System.currentTimeMillis(),
                     note = note,
+                    direction = direction,
                 ),
             )
         }
