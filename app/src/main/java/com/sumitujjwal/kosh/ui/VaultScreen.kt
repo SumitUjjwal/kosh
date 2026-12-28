@@ -149,7 +149,7 @@ fun VaultScreen(
             }
         }
         item {
-            StatusCard("Notification access", "Read transaction alerts from Gmail, Outlook & Samsung Email", listenerOk) {
+            StatusCard("Notification access", "Read transaction alerts from your email apps", listenerOk) {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
@@ -159,7 +159,7 @@ fun VaultScreen(
             }
         }
         item {
-            StatusCard("Battery unrestricted", "Stops Samsung from pausing background capture", batteryOk) {
+            StatusCard("Battery unrestricted", "Stops Android from pausing background capture", batteryOk) {
                 runCatching {
                     context.startActivity(
                         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
