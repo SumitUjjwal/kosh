@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,11 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -54,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.sumitujjwal.kosh.R
 import com.sumitujjwal.kosh.domain.model.CategoryOption
 import com.sumitujjwal.kosh.domain.period.MonthSelection
-import com.sumitujjwal.kosh.domain.period.Periods
 import com.sumitujjwal.kosh.ui.theme.KoshPalette
 import com.sumitujjwal.kosh.ui.theme.KoshType
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
@@ -223,32 +225,41 @@ fun MerchantMonogram(
     }
 }
 
-fun monthChoices(current: YearMonth, earliest: YearMonth?): List<YearMonth> {
-    val start = (earliest ?: current.minusMonths(11)).coerceAtMost(current.minusMonths(5)).coerceAtMost(current)
-    return generateSequence(start) { month ->
-        month.plusMonths(1).takeIf { !it.isAfter(current) }
-    }.toList()
+fun monthChoices(current: YearMonth, monthsWithData: Iterable<YearMonth>): List<YearMonth> =
+    (monthsWithData + current).filter { !it.isAfter(current) }.distinct().sorted()
+
+fun boundMonthSelection(selection: MonthSelection, months: List<YearMonth>, current: YearMonth): MonthSelection {
+    if (selection.isAllTime) return selection
+    val month = selection.month ?: return MonthSelection(current)
+    return if (month in months) selection else MonthSelection(if (current in months) current else months.lastOrNull() ?: current)
 }
 
-fun shiftMonth(selection: MonthSelection, current: YearMonth, delta: Int): MonthSelection {
+fun shiftMonth(
+    selection: MonthSelection,
+    current: YearMonth,
+    delta: Int,
+    months: List<YearMonth> = monthChoices(current, emptyList()),
+): MonthSelection {
     if (delta == 0) return selection
+    val allowed = months.ifEmpty { listOf(current) }
     if (selection.isAllTime) {
-        return if (delta < 0) MonthSelection(current) else selection
+        return if (delta < 0) MonthSelection(allowed.last()) else selection
     }
     val month = selection.month ?: current
+    val index = allowed.indexOf(month).takeIf { it >= 0 } ?: allowed.indexOf(current).takeIf { it >= 0 } ?: allowed.lastIndex
     return if (delta > 0) {
-        if (Periods.canGoNext(month, current)) MonthSelection(Periods.next(month, current))
-        else MonthSelection(null)
+        if (index < allowed.lastIndex) MonthSelection(allowed[index + 1]) else MonthSelection(null)
     } else {
-        MonthSelection(Periods.previous(month))
+        if (index > 0) MonthSelection(allowed[index - 1]) else MonthSelection(allowed.first())
     }
 }
 
 fun Modifier.monthSwipe(
     selection: MonthSelection,
     current: YearMonth,
+    months: List<YearMonth>,
     onChange: (MonthSelection) -> Unit,
-): Modifier = pointerInput(selection, current) {
+): Modifier = pointerInput(selection, current, months) {
     var total = 0f
     detectHorizontalDragGestures(
         onDragStart = { total = 0f },
@@ -256,8 +267,8 @@ fun Modifier.monthSwipe(
         onDragEnd = {
             val threshold = 72.dp.toPx()
             when {
-                total <= -threshold -> onChange(shiftMonth(selection, current, 1))
-                total >= threshold -> onChange(shiftMonth(selection, current, -1))
+                total <= -threshold -> onChange(shiftMonth(selection, current, 1, months))
+                total >= threshold -> onChange(shiftMonth(selection, current, -1, months))
             }
         },
         onDragCancel = { total = 0f },
@@ -272,7 +283,7 @@ fun MonthHeader(
     searchOpen: Boolean,
     onSearchToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    months: List<YearMonth> = monthChoices(current, null),
+    months: List<YearMonth> = monthChoices(current, emptyList()),
 ) {
     val palette = LocalKoshPalette.current
     val monthName = if (selection.isAllTime) "All time" else selection.month!!.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH))
@@ -300,7 +311,7 @@ fun MonthStrip(
     selection: MonthSelection,
     current: YearMonth,
     onChange: (MonthSelection) -> Unit,
-    months: List<YearMonth> = monthChoices(current, null),
+    months: List<YearMonth> = monthChoices(current, emptyList()),
 ) {
     val palette = LocalKoshPalette.current
     val chips = listOf<YearMonth?>(null) + months
@@ -312,50 +323,67 @@ fun MonthStrip(
     val fadeEnd by remember {
         derivedStateOf { listState.canScrollForward }
     }
-    LaunchedEffect(selectedIndex) {
+    LaunchedEffect(selectedIndex, chips.size) {
         listState.animateScrollToItem(selectedIndex.coerceAtLeast(0))
     }
-    Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 26.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(chips) { _, month ->
-                val selected = if (month == null) selection.isAllTime else selection.month == month
-                val label = month?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "All time"
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) palette.fill else Color.Transparent)
-                        .border(1.dp, if (selected) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
-                        .editorialClickable { onChange(MonthSelection(month)) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
-                    Text(label, style = KoshType.pill, color = if (selected) palette.onFill else palette.muted)
-                }
+    LazyRow(
+        state = listState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 4.dp)
+            .horizontalEdgeFade(fadeStart = fadeStart, fadeEnd = fadeEnd),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        itemsIndexed(chips) { _, month ->
+            val selected = if (month == null) selection.isAllTime else selection.month == month
+            val label = month?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "All time"
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) palette.fill else Color.Transparent)
+                    .border(1.dp, if (selected) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
+                    .editorialClickable { onChange(MonthSelection(month)) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(label, style = KoshType.pill, color = if (selected) palette.onFill else palette.muted)
             }
         }
-        if (fadeStart) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .width(36.dp)
-                    .fillMaxHeight()
-                    .background(Brush.horizontalGradient(listOf(palette.paper, palette.paper.copy(alpha = 0f)))),
-            )
-        }
-        if (fadeEnd) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(36.dp)
-                    .fillMaxHeight()
-                    .background(Brush.horizontalGradient(listOf(palette.paper.copy(alpha = 0f), palette.paper))),
-            )
-        }
     }
+}
+
+private fun Modifier.horizontalEdgeFade(
+    fadeStart: Boolean,
+    fadeEnd: Boolean,
+    fadeWidth: Dp = 36.dp,
+): Modifier {
+    if (!fadeStart && !fadeEnd) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val fadePx = fadeWidth.toPx()
+            if (fadeStart && fadePx > 0f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Color.Black),
+                        startX = 0f,
+                        endX = fadePx,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            if (fadeEnd && fadePx > 0f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = size.width - fadePx,
+                        endX = size.width,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
 }
 
 @Composable

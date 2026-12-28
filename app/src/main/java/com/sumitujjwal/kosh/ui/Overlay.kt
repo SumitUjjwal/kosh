@@ -4,17 +4,24 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,15 +37,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
+import kotlin.math.max
 
 class OverlayController {
     var count by mutableIntStateOf(0)
@@ -79,6 +95,9 @@ fun Modifier.overlayBlur(): Modifier {
 
 val KoshSheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
+private const val SheetDismissPx = 140f
+private const val SheetDismissVelocity = 1800f
+
 @Composable
 fun KoshModalSheet(
     onDismissRequest: () -> Unit,
@@ -96,6 +115,8 @@ fun KoshModalSheet(
         ),
     ) {
         val view = LocalView.current
+        val context = LocalContext.current
+        val density = LocalDensity.current
         SideEffect {
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
@@ -104,6 +125,20 @@ fun KoshModalSheet(
                 isAppearanceLightStatusBars = !palette.isDark
                 isAppearanceLightNavigationBars = !palette.isDark
             }
+        }
+        val composeInsetPx = WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)
+        val viewInsetPx = ViewCompat.getRootWindowInsets(view)?.let { insets ->
+            max(
+                insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom,
+            )
+        } ?: 0
+        val resourceNavPx = remember(context) {
+            val id = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (id > 0) context.resources.getDimensionPixelSize(id) else 0
+        }
+        val fallbackBottom = with(density) {
+            (max(viewInsetPx, resourceNavPx) - composeInsetPx).coerceAtLeast(0).toDp()
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val maxSheetHeight = maxHeight * 0.94f
@@ -118,6 +153,47 @@ fun KoshModalSheet(
                     ),
             )
             var dragOffset by remember { mutableFloatStateOf(0f) }
+            fun settleDrag(velocity: Float = 0f) {
+                if (dragOffset > SheetDismissPx || velocity > SheetDismissVelocity) {
+                    onDismissRequest()
+                }
+                dragOffset = 0f
+            }
+            val nestedScrollConnection = remember(onDismissRequest) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        val delta = available.y
+                        if (delta < 0f && dragOffset > 0f) {
+                            val next = (dragOffset + delta).coerceAtLeast(0f)
+                            val consumed = next - dragOffset
+                            dragOffset = next
+                            return Offset(0f, consumed)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        val delta = available.y
+                        if (delta > 0f) {
+                            dragOffset += delta
+                            return Offset(0f, delta)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        settleDrag(available.y)
+                        return Velocity.Zero
+                    }
+                }
+            }
+            val draggableState = rememberDraggableState { delta ->
+                dragOffset = (dragOffset + delta).coerceAtLeast(0f)
+            }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -131,26 +207,17 @@ fun KoshModalSheet(
                         indication = null,
                         onClick = {},
                     )
+                    .nestedScroll(nestedScrollConnection)
+                    .draggable(
+                        state = draggableState,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity -> settleDrag(velocity) },
+                    )
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .imePadding()
+                    .padding(bottom = fallbackBottom + 24.dp),
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .pointerInput(onDismissRequest) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (dragOffset > 140f) onDismissRequest()
-                                    dragOffset = 0f
-                                },
-                                onDragCancel = { dragOffset = 0f },
-                                onVerticalDrag = { _, amount ->
-                                    dragOffset = (dragOffset + amount).coerceAtLeast(0f)
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { GrabHandle() }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() }
                 content()
             }
         }

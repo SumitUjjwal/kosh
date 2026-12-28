@@ -165,7 +165,11 @@ fun PulseScreen(
     val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
     val today = remember { LocalDate.now(ZoneId.systemDefault()) }
     val months = remember(transactions, current) {
-        monthChoices(current, transactions.minOfOrNull { Periods.monthOf(it.timestamp) })
+        monthChoices(current, transactions.map { Periods.monthOf(it.timestamp) })
+    }
+    LaunchedEffect(selection, months) {
+        val bounded = boundMonthSelection(selection, months, current)
+        if (bounded != selection) onSelectionChange(bounded)
     }
     LaunchedEffect(flashDay) {
         if (flashDay != null) {
@@ -207,7 +211,7 @@ fun PulseScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding).background(palette.paper)
-                .monthSwipe(shown, current, onSelectionChange),
+                .monthSwipe(shown, current, months, onSelectionChange),
             contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item {
@@ -509,7 +513,11 @@ fun InsightsScreen(
     val searching = query.isNotBlank()
     val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
     val months = remember(transactions, current) {
-        monthChoices(current, transactions.minOfOrNull { Periods.monthOf(it.timestamp) })
+        monthChoices(current, transactions.map { Periods.monthOf(it.timestamp) })
+    }
+    LaunchedEffect(selection, months) {
+        val bounded = boundMonthSelection(selection, months, current)
+        if (bounded != selection) onSelectionChange(bounded)
     }
 
     MonthAnimated(selection) { shown ->
@@ -542,7 +550,7 @@ fun InsightsScreen(
 
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).background(palette.paper)
-                .monthSwipe(shown, current, onSelectionChange),
+                .monthSwipe(shown, current, months, onSelectionChange),
             contentPadding = PaddingValues(bottom = 48.dp),
         ) {
             item {
