@@ -3,6 +3,12 @@ package com.sumitujjwal.kosh.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -82,6 +87,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
     val backfillStatus by vm.backfillStatus.collectAsState()
     val backfillRunning by vm.backfillRunning.collectAsState()
     val backfillProgress by vm.backfillProgress.collectAsState()
+    val themePreference by vm.themePreference.collectAsState()
 
     var showAdd by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<Long?>(null) }
@@ -110,8 +116,14 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
         }
     }
 
-    CompositionLocalProvider(LocalCategoryCatalog provides catalog) {
+    val overlay = remember { OverlayController() }
+    CompositionLocalProvider(
+        LocalCategoryCatalog provides catalog,
+        LocalOverlayController provides overlay,
+    ) {
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = Modifier.overlayBlur(),
             containerColor = palette.paper,
             bottomBar = {
                 EditorialNav(
@@ -128,7 +140,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                             .shadow(10.dp, CircleShape)
                             .clip(CircleShape)
                             .background(palette.fill)
-                            .clickable { showAdd = true },
+                            .editorialClickable(haptic = true) { showAdd = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -141,7 +153,12 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                 }
             },
         ) { padding ->
-            when (tab) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                label = "tabSwitch",
+            ) { shownTab ->
+            when (shownTab) {
                 Tab.PULSE -> PulseScreen(
                     transactions = transactions,
                     pendingCount = pending.size,
@@ -197,17 +214,17 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                     onRestoreAll = vm::restoreAll,
                     onDeleteForever = vm::deleteForever,
                     onEmptyBin = vm::emptyBin,
+                    themePreference = themePreference,
+                    onThemeChange = vm::setThemePreference,
                     padding = padding,
                 )
+            }
             }
         }
 
         if (showAdd) {
-            ModalBottomSheet(
+            KoshModalSheet(
                 onDismissRequest = { showAdd = false },
-                containerColor = palette.paper,
-                scrimColor = palette.scrim,
-                dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
                 ManualEntrySheet(
@@ -224,12 +241,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
         merchantSheet?.let { name ->
             val list = Periods.filter(transactions, insightsSelection) { it.timestamp }
                 .filter { (it.merchantDisplay ?: "Unknown") == name }
-            ModalBottomSheet(
-                onDismissRequest = { merchantSheet = null },
-                containerColor = palette.paper,
-                scrimColor = palette.scrim,
-                dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-            ) {
+            KoshModalSheet(onDismissRequest = { merchantSheet = null }) {
                 Column(Modifier.padding(bottom = 16.dp)) {
                     Text(name, style = KoshType.section, color = palette.ink, modifier = Modifier.padding(horizontal = 26.dp))
                     Text(
@@ -253,11 +265,8 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
         val selected = selectedId?.let { id -> (transactions + pending).firstOrNull { it.id == id } }
         if (selectedId != null && selected == null) selectedId = null
         selected?.let { txn ->
-            ModalBottomSheet(
+            KoshModalSheet(
                 onDismissRequest = { selectedId = null },
-                containerColor = palette.paper,
-                scrimColor = palette.scrim,
-                dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
                 TransactionDetailSheet(
@@ -268,6 +277,7 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                     onCreateCategory = vm::createCategory,
                 )
             }
+        }
         }
     }
 }
@@ -280,21 +290,26 @@ private fun EditorialNav(tab: Tab, pendingCount: Int, onTab: (Tab) -> Unit) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp, vertical = 8.dp)) {
             Tab.entries.forEach { t ->
                 val on = tab == t
+                val tint by animateColorAsState(
+                    targetValue = if (on) palette.ink else palette.faint,
+                    animationSpec = tween(180),
+                    label = "tabTint-${t.label}",
+                )
                 Column(
-                    Modifier.weight(1f).clickable { onTab(t) },
+                    Modifier.weight(1f).editorialClickable(haptic = true, pressedScale = 0.94f) { onTab(t) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Icon(
                         painterResource(t.icon),
                         contentDescription = t.label,
-                        tint = if (on) palette.ink else palette.faint,
+                        tint = tint,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
                         if (t == Tab.REVIEW && pendingCount > 0) "${t.label} $pendingCount" else t.label,
                         style = KoshType.tab,
-                        color = if (on) palette.ink else palette.faint,
+                        color = tint,
                     )
                 }
             }
@@ -388,6 +403,7 @@ fun TransactionDetailSheet(
             confirmLabel = "Move to Bin",
             onConfirm = onMoveToBin,
             onDismiss = { confirmDelete = false },
+            stacked = true,
         )
     }
 }

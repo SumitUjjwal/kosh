@@ -1,5 +1,14 @@
 package com.sumitujjwal.kosh.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +108,25 @@ fun MonthSwitcher(
     )
 }
 
+private fun monthIndex(selection: MonthSelection): Int =
+    selection.month?.let { it.year * 12 + it.monthValue } ?: Int.MAX_VALUE
+
+@Composable
+private fun MonthAnimated(selection: MonthSelection, content: @Composable (MonthSelection) -> Unit) {
+    AnimatedContent(
+        targetState = selection,
+        transitionSpec = {
+            val forward = monthIndex(targetState) >= monthIndex(initialState)
+            val enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { if (forward) it / 7 else -it / 7 } + fadeIn(tween(220))
+            val exit = slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { if (forward) -it / 7 else it / 7 } + fadeOut(tween(180))
+            enter togetherWith exit
+        },
+        label = "monthSwitch",
+    ) { sel ->
+        content(sel)
+    }
+}
+
 @Composable
 fun PulseScreen(
     transactions: List<TransactionEntity>,
@@ -116,126 +145,131 @@ fun PulseScreen(
     var filter by remember { mutableStateOf(ModeFilter.ALL) }
     var searchOpen by remember { mutableStateOf(query.isNotBlank()) }
     val searching = query.isNotBlank()
-
-    val periodTxns = Periods.filter(transactions, selection) { it.timestamp }
-    val debits = periodTxns.filter { it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id }
-    val spent = spendTotal(periodTxns)
     val pendingTxns = transactions.filter { it.status == "PENDING_REVIEW" }
     val pendingAmount = pendingTxns.sumOf { it.amountPaise }
-
     val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
-    val base = if (searching) searchResults else periodTxns
-    val visible = base.filter { filter == ModeFilter.ALL || it.modeBucket() == filter }
-    val grouped = visible.groupBy { Dates.localDate(it.timestamp) }.toList().sortedByDescending { it.first }
-
     val today = remember { LocalDate.now(ZoneId.systemDefault()) }
-    val cadenceDays = cadenceDays(selection, current, today)
-    val daySpend = cadenceDays.associateWith { day ->
-        transactions.filter {
-            it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id && Dates.localDate(it.timestamp) == day
-        }.sumOf { it.amountPaise }
+    val months = remember(transactions, current) {
+        monthChoices(current, transactions.minOfOrNull { Periods.monthOf(it.timestamp) })
     }
-    val maxDay = max(1L, daySpend.values.maxOrNull() ?: 1L)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding).background(palette.paper),
-        contentPadding = PaddingValues(bottom = 96.dp),
-    ) {
-        item {
-            MonthHeader(
-                selection = selection,
-                current = current,
-                onChange = onSelectionChange,
-                showSeal = true,
-                searchOpen = searchOpen,
-                onSearchToggle = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) onQueryChange("")
-                },
-            )
+    MonthAnimated(selection) { shown ->
+        val periodTxns = Periods.filter(transactions, shown) { it.timestamp }
+        val debits = periodTxns.filter { it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id }
+        val spent = spendTotal(periodTxns)
+        val base = if (searching) searchResults else periodTxns
+        val visible = base.filter { filter == ModeFilter.ALL || it.modeBucket() == filter }
+        val grouped = visible.groupBy { Dates.localDate(it.timestamp) }.toList().sortedByDescending { it.first }
+        val cadenceDays = cadenceDays(shown, current, today)
+        val daySpend = cadenceDays.associateWith { day ->
+            transactions.filter {
+                it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id && Dates.localDate(it.timestamp) == day
+            }.sumOf { it.amountPaise }
         }
-        if (searchOpen || searching) {
-            item { SearchField(query, onQueryChange) }
-        }
-        if (searching) {
+        val maxDay = max(1L, daySpend.values.maxOrNull() ?: 1L)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).background(palette.paper)
+                .monthSwipe(shown, current, onSelectionChange),
+            contentPadding = PaddingValues(bottom = 96.dp),
+        ) {
             item {
-                Text(
-                    "${searchResults.size} result${if (searchResults.size == 1) "" else "s"} · searching all months",
-                    style = KoshType.sub,
-                    color = palette.muted,
-                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 8.dp),
+                MonthHeader(
+                    selection = shown,
+                    current = current,
+                    onChange = onSelectionChange,
+                    showSeal = true,
+                    searchOpen = searchOpen,
+                    onSearchToggle = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) onQueryChange("")
+                    },
+                    months = months,
                 )
             }
-        } else {
-            item {
-                Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
-                    Text(spentKicker(selection, current, today), style = KoshType.kicker, color = palette.muted)
-                    Spacer(Modifier.height(8.dp))
-                    HeroAmount(spent)
-                    Spacer(Modifier.height(18.dp))
-                    CadenceStrip(cadenceDays, daySpend, maxDay, today)
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(cadenceStartLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
-                        Text(if (selection.month == current || selection.isAllTime) "Today" else cadenceEndLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
+            if (searchOpen || searching) {
+                item { SearchField(query, onQueryChange) }
+            }
+            if (searching) {
+                item {
+                    Text(
+                        "${searchResults.size} result${if (searchResults.size == 1) "" else "s"} · searching all months",
+                        style = KoshType.sub,
+                        color = palette.muted,
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 8.dp),
+                    )
+                }
+            } else {
+                item {
+                    Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
+                        Text(spentKicker(shown, current, today), style = KoshType.kicker, color = palette.muted)
+                        Spacer(Modifier.height(8.dp))
+                        HeroAmount(spent)
+                        Spacer(Modifier.height(18.dp))
+                        CadenceStrip(cadenceDays, daySpend, maxDay)
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(cadenceStartLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
+                            Text(if (shown.month == current || shown.isAllTime) "Today" else cadenceEndLabel(cadenceDays), style = KoshType.sub.copy(fontSize = 10.5.sp, letterSpacing = 0.4.sp), color = palette.faint)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        ModeSplit(
+                            upi = debits.filter { it.modeBucket() == ModeFilter.UPI }.sumOf { it.amountPaise },
+                            card = debits.filter { it.modeBucket() == ModeFilter.CARD }.sumOf { it.amountPaise },
+                            cash = debits.filter { it.modeBucket() == ModeFilter.CASH }.sumOf { it.amountPaise },
+                            filter = filter,
+                            onFilter = { filter = if (filter == it && it != ModeFilter.ALL) ModeFilter.ALL else it },
+                        )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    ModeSplit(
-                        upi = debits.filter { it.modeBucket() == ModeFilter.UPI }.sumOf { it.amountPaise },
-                        card = debits.filter { it.modeBucket() == ModeFilter.CARD }.sumOf { it.amountPaise },
-                        cash = debits.filter { it.modeBucket() == ModeFilter.CASH }.sumOf { it.amountPaise },
-                        filter = filter,
-                        onFilter = { filter = if (filter == it && it != ModeFilter.ALL) ModeFilter.ALL else it },
+                }
+                if (pendingCount > 0) {
+                    item {
+                        Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
+                            Hairline()
+                            Row(
+                                Modifier.fillMaxWidth().editorialClickable(onClick = onOpenReview).padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.width(7.dp).height(7.dp).clip(RoundedCornerShape(99.dp)).background(palette.sienna))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "$pendingCount uncategorized spend${if (pendingCount == 1) "" else "s"} · ${Money.format(pendingAmount)}",
+                                    style = KoshType.name.copy(fontSize = 13.5.sp),
+                                    color = palette.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text("Review", style = KoshType.year, color = palette.muted)
+                                ChevronIcon(tint = palette.muted)
+                            }
+                            Hairline()
+                        }
+                    }
+                }
+            }
+            if (visible.isEmpty()) {
+                item {
+                    Text(
+                        if (searching) "No transactions match \"$query\"."
+                        else "No transactions in ${Periods.label(shown)}. Swipe or pick a month to see earlier spends, run SMS backfill in Vault, or tap + for a cash spend.",
+                        style = KoshType.sub,
+                        color = palette.muted,
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 28.dp),
                     )
                 }
             }
-            if (pendingCount > 0) {
-                item {
-                    Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
-                        Hairline()
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = onOpenReview).padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.width(7.dp).height(7.dp).clip(RoundedCornerShape(99.dp)).background(palette.sienna))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "$pendingCount uncategorized spend${if (pendingCount == 1) "" else "s"} · ${Money.format(pendingAmount)}",
-                                style = KoshType.name.copy(fontSize = 13.5.sp),
-                                color = palette.ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text("Review", style = KoshType.year, color = palette.muted)
-                            ChevronIcon(tint = palette.muted)
-                        }
-                        Hairline()
+            grouped.forEach { (day, list) ->
+                val dayTotal = list.filter { it.direction == "DEBIT" }.sumOf { it.amountPaise }
+                item(key = "day-$day") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 18.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(Dates.pulseDayHeader(list.first().timestamp).uppercase(), style = KoshType.day, color = palette.faint)
+                        SansAmount(Money.format(dayTotal, withDecimals = true), color = palette.faint, style = KoshType.day)
                     }
                 }
-            }
-        }
-        if (visible.isEmpty()) {
-            item {
-                Text(
-                    if (searching) "No transactions match \"$query\"."
-                    else "No transactions in ${Periods.label(selection)}. Open the year menu to see earlier months, run SMS backfill in Vault, or tap + for a cash spend.",
-                    style = KoshType.sub,
-                    color = palette.muted,
-                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 28.dp),
-                )
-            }
-        }
-        grouped.forEach { (day, list) ->
-            val dayTotal = list.filter { it.direction == "DEBIT" }.sumOf { it.amountPaise }
-            item(key = "day-$day") {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 18.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(Dates.pulseDayHeader(list.first().timestamp).uppercase(), style = KoshType.day, color = palette.faint)
-                    SansAmount(Money.format(dayTotal, withDecimals = true), color = palette.faint, style = KoshType.day)
+                items(list, key = { it.id }) { txn ->
+                    TransactionRow(txn) { onSelect(txn) }
                 }
-            }
-            items(list, key = { it.id }) { txn ->
-                TransactionRow(txn) { onSelect(txn) }
             }
         }
     }
@@ -246,9 +280,10 @@ private fun CadenceStrip(
     days: List<LocalDate>,
     daySpend: Map<LocalDate, Long>,
     maxDay: Long,
-    today: LocalDate,
 ) {
     val palette = LocalKoshPalette.current
+    var entered by remember(days) { mutableStateOf(false) }
+    LaunchedEffect(days) { entered = true }
     Row(
         Modifier.fillMaxWidth().height(58.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -257,12 +292,17 @@ private fun CadenceStrip(
         days.forEach { day ->
             val amount = daySpend[day] ?: 0L
             val fraction = if (amount == 0L) 0.08f else (amount.toFloat() / maxDay.toFloat()).coerceIn(0.12f, 1f)
+            val animated by animateFloatAsState(
+                targetValue = if (entered) fraction else 0.08f,
+                animationSpec = tween(480, easing = FastOutSlowInEasing),
+                label = "cadence-$day",
+            )
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxHeight(fraction)
+                    .fillMaxHeight(animated)
                     .clip(RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
-                    .background(if (day == today) palette.forest else palette.barIdle),
+                    .background(palette.barIdle),
             )
         }
     }
@@ -293,7 +333,7 @@ private fun SplitBit(label: String, selected: Boolean, onClick: () -> Unit) {
         label,
         style = KoshType.split,
         color = if (selected) palette.ink else palette.muted,
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.editorialClickable(onClick = onClick),
     )
 }
 
@@ -303,12 +343,18 @@ fun TransactionRow(txn: TransactionEntity, showDate: Boolean = false, onClick: (
     val catalog = LocalCategoryCatalog.current
     val uncategorized = txn.direction == "DEBIT" && (txn.categoryId == null || txn.status == "PENDING_REVIEW")
     val credit = txn.direction == "CREDIT"
+    val categoryColor = catalog.byId(txn.categoryId)?.color
     Column(Modifier.padding(horizontal = 26.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+            Modifier.fillMaxWidth().editorialClickable(pressedScale = 0.985f, onClick = onClick).padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MerchantMonogram(txn.merchantDisplay, uncategorized = uncategorized)
+            MerchantMonogram(
+                txn.merchantDisplay,
+                categoryId = txn.categoryId,
+                categoryColor = categoryColor,
+                uncategorized = uncategorized,
+            )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -362,135 +408,154 @@ fun InsightsScreen(
     val current = remember { Periods.currentMonth() }
     var searchOpen by remember { mutableStateOf(query.isNotBlank()) }
     val searching = query.isNotBlank()
-    val periodTxns = Periods.filter(transactions, selection) { it.timestamp }
-    val debits = periodTxns.filter { it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id }
-    val spent = spendTotal(periodTxns)
-    val total = debits.sumOf { it.amountPaise }.coerceAtLeast(1)
-    val byCategory = debits.groupBy { it.categoryId }.mapValues { e -> e.value.sumOf { it.amountPaise } }
-        .entries.sortedByDescending { it.value }
-    val maxCat = byCategory.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1L
-    val topMerchants = debits.groupBy { it.merchantDisplay ?: "Unknown" }
-        .map { (name, list) ->
-            val amount = list.sumOf { it.amountPaise }
-            val visits = list.size
-            val cat = list.groupingBy { it.categoryId }.eachCount().maxByOrNull { it.value }?.key
-            Triple(name, amount, visits to cat)
-        }
-        .sortedByDescending { it.second }
-        .take(10)
-
-    val delta = selection.month?.let { month ->
-        val prev = Periods.previous(month)
-        val prevSpent = spendTotal(Periods.filter(transactions, MonthSelection(prev)) { it.timestamp })
-        if (prevSpent <= 0L) null else {
-            val pct = ((spent - prevSpent) * 100.0 / prevSpent).toInt()
-            val sign = if (pct > 0) "+" else if (pct < 0) "−" else ""
-            val label = prev.format(java.time.format.DateTimeFormatter.ofPattern("MMMM", java.util.Locale.ENGLISH))
-            Triple(pct, "$sign${kotlin.math.abs(pct)}% vs $label", pct <= 0)
-        }
+    val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
+    val months = remember(transactions, current) {
+        monthChoices(current, transactions.minOfOrNull { Periods.monthOf(it.timestamp) })
     }
 
-    val searchResults = if (searching) TransactionSearch.filter(transactions, query, catalog) { it.toSearchable() } else emptyList()
+    MonthAnimated(selection) { shown ->
+        val periodTxns = Periods.filter(transactions, shown) { it.timestamp }
+        val debits = periodTxns.filter { it.direction == "DEBIT" && it.categoryId != Category.TRANSFER.id }
+        val spent = spendTotal(periodTxns)
+        val total = debits.sumOf { it.amountPaise }.coerceAtLeast(1)
+        val byCategory = debits.groupBy { it.categoryId }.mapValues { e -> e.value.sumOf { it.amountPaise } }
+            .entries.sortedByDescending { it.value }
+        val maxCat = byCategory.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1L
+        val topMerchants = debits.groupBy { it.merchantDisplay ?: "Unknown" }
+            .map { (name, list) ->
+                val amount = list.sumOf { it.amountPaise }
+                val visits = list.size
+                val cat = list.groupingBy { it.categoryId }.eachCount().maxByOrNull { it.value }?.key
+                Triple(name, amount, visits to cat)
+            }
+            .sortedByDescending { it.second }
+            .take(10)
+        val delta = shown.month?.let { month ->
+            val prev = Periods.previous(month)
+            val prevSpent = spendTotal(Periods.filter(transactions, MonthSelection(prev)) { it.timestamp })
+            if (prevSpent <= 0L) null else {
+                val pct = ((spent - prevSpent) * 100.0 / prevSpent).toInt()
+                val sign = if (pct > 0) "+" else if (pct < 0) "−" else ""
+                val label = prev.format(java.time.format.DateTimeFormatter.ofPattern("MMMM", java.util.Locale.ENGLISH))
+                Triple(pct, "$sign${kotlin.math.abs(pct)}% vs $label", pct <= 0)
+            }
+        }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(padding).background(palette.paper),
-        contentPadding = PaddingValues(bottom = 48.dp),
-    ) {
-        item {
-            MonthHeader(
-                selection = selection,
-                current = current,
-                onChange = onSelectionChange,
-                showSeal = false,
-                searchOpen = searchOpen,
-                onSearchToggle = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) onQueryChange("")
-                },
-            )
-        }
-        if (searchOpen || searching) {
-            item { SearchField(query, onQueryChange) }
-        }
-        if (searching) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).background(palette.paper)
+                .monthSwipe(shown, current, onSelectionChange),
+            contentPadding = PaddingValues(bottom = 48.dp),
+        ) {
             item {
-                Text(
-                    "${searchResults.size} result${if (searchResults.size == 1) "" else "s"} · searching all months",
-                    style = KoshType.sub,
-                    color = palette.muted,
-                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 8.dp),
+                MonthHeader(
+                    selection = shown,
+                    current = current,
+                    onChange = onSelectionChange,
+                    showSeal = false,
+                    searchOpen = searchOpen,
+                    onSearchToggle = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) onQueryChange("")
+                    },
+                    months = months,
                 )
             }
-            if (searchResults.isEmpty()) {
+            if (searchOpen || searching) {
+                item { SearchField(query, onQueryChange) }
+            }
+            if (searching) {
                 item {
-                    Text("No transactions match \"$query\".", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(26.dp))
+                    Text(
+                        "${searchResults.size} result${if (searchResults.size == 1) "" else "s"} · searching all months",
+                        style = KoshType.sub,
+                        color = palette.muted,
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 8.dp),
+                    )
                 }
-            }
-            items(searchResults, key = { it.id }) { txn -> TransactionRow(txn, showDate = true) { onSelect(txn) } }
-        } else {
-            item {
-                Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
-                    Text(spentKicker(selection, current, LocalDate.now()), style = KoshType.kicker, color = palette.muted)
-                    Spacer(Modifier.height(8.dp))
-                    HeroAmount(spent)
-                    if (delta != null) {
-                        Text(
-                            delta.second,
-                            style = KoshType.name.copy(fontSize = 13.sp),
-                            color = if (delta.third) palette.forest else palette.sienna,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                if (searchResults.isEmpty()) {
+                    item {
+                        Text("No transactions match \"$query\".", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(26.dp))
                     }
                 }
-            }
-            item { SectionTitle("By category", "Share") }
-            if (byCategory.isEmpty()) {
+                items(searchResults, key = { it.id }) { txn -> TransactionRow(txn, showDate = true) { onSelect(txn) } }
+            } else {
                 item {
-                    Text("No spends in ${Periods.label(selection)}.", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(horizontal = 26.dp))
-                }
-            }
-            items(byCategory) { (cat, amount) ->
-                val share = ((amount * 100) / total).toInt()
-                Column(Modifier.padding(horizontal = 26.dp, vertical = 9.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        Text(catalog.plainLabel(cat) ?: "Uncategorized", style = KoshType.name.copy(fontSize = 14.5.sp), color = palette.ink, modifier = Modifier.weight(1f))
-                        Text("$share%", style = KoshType.sub, color = palette.faint, modifier = Modifier.padding(end = 12.dp))
-                        SansAmount(Money.format(amount), style = KoshType.amount.copy(fontSize = 14.5.sp))
-                    }
-                    Spacer(Modifier.height(7.dp))
-                    Box(Modifier.fillMaxWidth().height(3.dp).background(palette.barTrack)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth((amount.toFloat() / maxCat.toFloat()).coerceIn(0f, 1f))
-                                .height(3.dp)
-                                .background(palette.forest),
-                        )
-                    }
-                }
-            }
-            item { SectionTitle("Top places & shops") }
-            items(topMerchants) { (name, amount, meta) ->
-                val (visits, cat) = meta
-                Column(Modifier.padding(horizontal = 26.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onMerchantClick(name) }.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MerchantMonogram(name, uncategorized = cat == null)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(name, style = KoshType.name, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.padding(horizontal = 26.dp).padding(top = 18.dp)) {
+                        Text(spentKicker(shown, current, LocalDate.now()), style = KoshType.kicker, color = palette.muted)
+                        Spacer(Modifier.height(8.dp))
+                        HeroAmount(spent)
+                        if (delta != null) {
                             Text(
-                                "$visits visit${if (visits == 1) "" else "s"} · ${shortCategoryLabel(catalog.plainLabel(cat))}",
-                                style = KoshType.sub,
-                                color = palette.muted,
+                                delta.second,
+                                style = KoshType.name.copy(fontSize = 13.sp),
+                                color = if (delta.third) palette.forest else palette.sienna,
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                         }
-                        SansAmount(Money.format(amount))
-                        Spacer(Modifier.width(6.dp))
-                        ChevronIcon()
                     }
-                    Hairline(soft = true)
+                }
+                item { SectionTitle("By category", "Share") }
+                if (byCategory.isEmpty()) {
+                    item {
+                        Text("No spends in ${Periods.label(shown)}.", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(horizontal = 26.dp))
+                    }
+                }
+                items(byCategory) { (cat, amount) ->
+                    val share = ((amount * 100) / total).toInt()
+                    val barColor = catalog.byId(cat)?.color?.let { androidx.compose.ui.graphics.Color(it) } ?: palette.forest
+                    var entered by remember(shown, cat) { mutableStateOf(false) }
+                    LaunchedEffect(shown, cat) { entered = true }
+                    val width by animateFloatAsState(
+                        targetValue = if (entered) (amount.toFloat() / maxCat.toFloat()).coerceIn(0f, 1f) else 0f,
+                        animationSpec = tween(520, easing = FastOutSlowInEasing),
+                        label = "insight-bar-$cat",
+                    )
+                    Column(Modifier.padding(horizontal = 26.dp, vertical = 9.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Text(catalog.plainLabel(cat) ?: "Uncategorized", style = KoshType.name.copy(fontSize = 14.5.sp), color = palette.ink, modifier = Modifier.weight(1f))
+                            Text("$share%", style = KoshType.sub, color = palette.faint, modifier = Modifier.padding(end = 12.dp))
+                            SansAmount(Money.format(amount), style = KoshType.amount.copy(fontSize = 14.5.sp))
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(palette.barTrack)) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(width)
+                                    .height(3.dp)
+                                    .background(barColor),
+                            )
+                        }
+                    }
+                }
+                item { SectionTitle("Top places & shops") }
+                items(topMerchants) { (name, amount, meta) ->
+                    val (visits, cat) = meta
+                    Column(Modifier.padding(horizontal = 26.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().editorialClickable { onMerchantClick(name) }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MerchantMonogram(
+                                name,
+                                categoryId = cat,
+                                categoryColor = catalog.byId(cat)?.color,
+                                uncategorized = cat == null,
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(name, style = KoshType.name, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "$visits visit${if (visits == 1) "" else "s"} · ${shortCategoryLabel(catalog.plainLabel(cat))}",
+                                    style = KoshType.sub,
+                                    color = palette.muted,
+                                )
+                            }
+                            SansAmount(Money.format(amount))
+                            Spacer(Modifier.width(6.dp))
+                            ChevronIcon()
+                        }
+                        Hairline(soft = true)
+                    }
                 }
             }
         }

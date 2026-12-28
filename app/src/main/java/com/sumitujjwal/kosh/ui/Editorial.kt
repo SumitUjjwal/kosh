@@ -3,11 +3,13 @@ package com.sumitujjwal.kosh.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,14 +17,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,28 +34,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sumitujjwal.kosh.R
 import com.sumitujjwal.kosh.domain.model.CategoryOption
 import com.sumitujjwal.kosh.domain.period.MonthSelection
 import com.sumitujjwal.kosh.domain.period.Periods
+import com.sumitujjwal.kosh.ui.theme.KoshPalette
 import com.sumitujjwal.kosh.ui.theme.KoshType
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
-import com.sumitujjwal.kosh.ui.theme.Newsreader
 import com.sumitujjwal.kosh.ui.theme.PlusJakartaSans
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 @Composable
 fun Hairline(modifier: Modifier = Modifier, soft: Boolean = false) {
@@ -135,26 +142,38 @@ fun SansAmount(
 
 data class MonoTone(val bg: Color, val fg: Color)
 
-@Composable
-fun monogramTone(seed: String, uncategorized: Boolean = false): MonoTone {
-    val p = LocalKoshPalette.current
-    if (uncategorized) return MonoTone(p.monoOchBg, p.monoOchFg)
-    return when (abs(seed.hashCode()) % 4) {
-        0 -> MonoTone(p.monoSienBg, p.monoSienFg)
-        1 -> MonoTone(p.monoForBg, p.monoForFg)
-        2 -> MonoTone(p.monoOchBg, p.monoOchFg)
-        else -> MonoTone(p.monoSlateBg, p.monoSlateFg)
+fun categoryBadgeTone(color: Long, palette: KoshPalette): MonoTone {
+    val base = Color(color)
+    return if (palette.isDark) {
+        MonoTone(
+            bg = lerp(palette.paper, base, 0.30f),
+            fg = lerp(base, Color.White, 0.38f),
+        )
+    } else {
+        MonoTone(
+            bg = lerp(palette.paper, base, 0.24f),
+            fg = lerp(base, palette.ink, 0.42f),
+        )
     }
 }
 
 @Composable
-fun MerchantMonogram(name: String?, uncategorized: Boolean = false, modifier: Modifier = Modifier) {
-    val letter = when {
-        uncategorized -> "?"
-        name.isNullOrBlank() -> "?"
-        else -> name.trim().first().uppercaseChar().toString()
-    }
-    val tone = monogramTone(name ?: "?", uncategorized || name.isNullOrBlank())
+fun monogramTone(categoryColor: Long?, uncategorized: Boolean = false): MonoTone {
+    val p = LocalKoshPalette.current
+    if (uncategorized || categoryColor == null) return MonoTone(p.monoOchBg, p.monoOchFg)
+    return categoryBadgeTone(categoryColor, p)
+}
+
+@Composable
+fun MerchantMonogram(
+    name: String?,
+    categoryId: String? = null,
+    categoryColor: Long? = null,
+    uncategorized: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val letter = MerchantGlyph.letter(name)
+    val tone = monogramTone(categoryColor, uncategorized || categoryColor == null)
     Box(
         modifier
             .size(38.dp)
@@ -162,8 +181,58 @@ fun MerchantMonogram(name: String?, uncategorized: Boolean = false, modifier: Mo
             .background(tone.bg),
         contentAlignment = Alignment.Center,
     ) {
-        Text(letter, style = KoshType.monogram, color = tone.fg)
+        if (letter != null) {
+            Text(letter.toString(), style = KoshType.monogram, color = tone.fg)
+        } else {
+            Icon(
+                painterResource(categoryIconRes(if (uncategorized) null else categoryId)),
+                contentDescription = null,
+                tint = tone.fg,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
+}
+
+fun monthChoices(current: YearMonth, earliest: YearMonth?): List<YearMonth> {
+    val start = (earliest ?: current.minusMonths(11)).coerceAtMost(current.minusMonths(5)).coerceAtMost(current)
+    return generateSequence(start) { month ->
+        month.plusMonths(1).takeIf { !it.isAfter(current) }
+    }.toList()
+}
+
+fun shiftMonth(selection: MonthSelection, current: YearMonth, delta: Int): MonthSelection {
+    if (delta == 0) return selection
+    if (selection.isAllTime) {
+        return if (delta < 0) MonthSelection(current) else selection
+    }
+    val month = selection.month ?: current
+    return if (delta > 0) {
+        if (Periods.canGoNext(month, current)) MonthSelection(Periods.next(month, current))
+        else MonthSelection(null)
+    } else {
+        MonthSelection(Periods.previous(month))
+    }
+}
+
+fun Modifier.monthSwipe(
+    selection: MonthSelection,
+    current: YearMonth,
+    onChange: (MonthSelection) -> Unit,
+): Modifier = pointerInput(selection, current) {
+    var total = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { total = 0f },
+        onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+        onDragEnd = {
+            val threshold = 72.dp.toPx()
+            when {
+                total <= -threshold -> onChange(shiftMonth(selection, current, 1))
+                total >= threshold -> onChange(shiftMonth(selection, current, -1))
+            }
+        },
+        onDragCancel = { total = 0f },
+    )
 }
 
 @Composable
@@ -175,79 +244,71 @@ fun MonthHeader(
     searchOpen: Boolean,
     onSearchToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    months: List<YearMonth> = monthChoices(current, null),
 ) {
     val palette = LocalKoshPalette.current
-    var menu by remember { mutableStateOf(false) }
     val monthName = if (selection.isAllTime) "All time" else selection.month!!.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH))
     val yearLabel = if (selection.isAllTime) "Every month" else selection.month!!.year.toString()
 
-    Row(modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 4.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f)) {
-            Text(monthName, style = KoshType.month, color = palette.ink)
-            Box {
-                Row(
-                    Modifier
-                        .padding(top = 6.dp)
-                        .clickable { menu = true },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(yearLabel, style = KoshType.year, color = palette.muted)
-                    Icon(
-                        painterResource(R.drawable.ic_down),
-                        contentDescription = "Change month",
-                        tint = palette.muted,
-                        modifier = Modifier.size(14.dp),
-                    )
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 4.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(monthName, style = KoshType.month, color = palette.ink)
+                Text(yearLabel, style = KoshType.year, color = palette.muted, modifier = Modifier.padding(top = 6.dp))
+            }
+            Row(
+                Modifier.padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (showSeal) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(palette.forest))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    val month = selection.month
-                    DropdownMenuItem(
-                        text = { Text("Previous month") },
-                        enabled = month != null,
-                        onClick = {
-                            month?.let { onChange(MonthSelection(Periods.previous(it))) }
-                            menu = false
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Next month") },
-                        enabled = month != null && Periods.canGoNext(month, current),
-                        onClick = {
-                            month?.let { onChange(MonthSelection(Periods.next(it, current))) }
-                            menu = false
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("This month") },
-                        onClick = {
-                            onChange(MonthSelection(current))
-                            menu = false
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (selection.isAllTime) "Show this month" else "All time") },
-                        onClick = {
-                            onChange(if (selection.isAllTime) MonthSelection(current) else MonthSelection(null))
-                            menu = false
-                        },
-                    )
-                }
+                Icon(
+                    painterResource(R.drawable.ic_search),
+                    contentDescription = if (searchOpen) "Close search" else "Search",
+                    tint = palette.ink,
+                    modifier = Modifier.size(20.dp).editorialClickable(onClick = onSearchToggle),
+                )
             }
         }
-        Row(
-            Modifier.padding(top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (showSeal) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(palette.forest))
+        MonthStrip(selection = selection, current = current, onChange = onChange, months = months)
+    }
+}
+
+@Composable
+fun MonthStrip(
+    selection: MonthSelection,
+    current: YearMonth,
+    onChange: (MonthSelection) -> Unit,
+    months: List<YearMonth> = monthChoices(current, null),
+) {
+    val palette = LocalKoshPalette.current
+    val chips = listOf<YearMonth?>(null) + months
+    val selectedIndex = if (selection.isAllTime) 0 else (months.indexOf(selection.month).takeIf { it >= 0 }?.plus(1) ?: 0)
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIndex) {
+        listState.animateScrollToItem(selectedIndex.coerceAtLeast(0))
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        contentPadding = PaddingValues(horizontal = 26.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        itemsIndexed(chips) { _, month ->
+            val selected = if (month == null) selection.isAllTime else selection.month == month
+            val label = month?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "All time"
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) palette.fill else Color.Transparent)
+                    .border(1.dp, if (selected) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
+                    .editorialClickable { onChange(MonthSelection(month)) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(label, style = KoshType.pill, color = if (selected) palette.onFill else palette.muted)
             }
-            Icon(
-                painterResource(R.drawable.ic_search),
-                contentDescription = if (searchOpen) "Close search" else "Search",
-                tint = palette.ink,
-                modifier = Modifier.size(20.dp).clickable(onClick = onSearchToggle),
-            )
         }
     }
 }
@@ -255,6 +316,12 @@ fun MonthHeader(
 @Composable
 fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalKoshPalette.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
     Column(modifier.padding(horizontal = 26.dp, vertical = 8.dp)) {
         BasicTextField(
             value = query,
@@ -262,7 +329,7 @@ fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifi
             singleLine = true,
             textStyle = KoshType.name.copy(color = palette.ink, fontFamily = PlusJakartaSans),
             cursorBrush = SolidColor(palette.forest),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(focusRequester),
             decorationBox = { inner ->
                 if (query.isEmpty()) {
                     Text("Search merchant, VPA, category, UTR, amount…", style = KoshType.sub, color = palette.faint)
@@ -362,7 +429,7 @@ fun FillButton(label: String, enabled: Boolean = true, modifier: Modifier = Modi
             .height(52.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (enabled) palette.fill else palette.barIdle)
-            .clickable(enabled = enabled, onClick = onClick),
+            .editorialClickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = KoshType.save, color = if (enabled) palette.onFill else palette.muted)

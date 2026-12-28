@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -64,6 +63,7 @@ import com.sumitujjwal.kosh.domain.model.CategoryCatalog
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
 import com.sumitujjwal.kosh.ui.theme.KoshType
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
+import com.sumitujjwal.kosh.ui.theme.ThemePreference
 import kotlin.math.roundToInt
 
 fun hasSmsPermission(c: Context) =
@@ -105,6 +105,8 @@ fun VaultScreen(
     onRestoreAll: () -> Unit,
     onDeleteForever: (Long) -> Unit,
     onEmptyBin: () -> Unit,
+    themePreference: ThemePreference,
+    onThemeChange: (ThemePreference) -> Unit,
     padding: PaddingValues,
 ) {
     var showBin by remember { mutableStateOf(false) }
@@ -216,6 +218,29 @@ fun VaultScreen(
                 Hairline(soft = true)
             }
         }
+        item { VaultSection("Appearance") }
+        item {
+            Column(Modifier.padding(horizontal = 26.dp)) {
+                Text("Theme", style = KoshType.name.copy(fontSize = 16.sp), color = palette.ink, modifier = Modifier.padding(top = 12.dp, bottom = 10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemePreference.entries.forEach { option ->
+                        val on = themePreference == option
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (on) palette.fill else androidx.compose.ui.graphics.Color.Transparent)
+                                .border(1.dp, if (on) palette.fill else palette.pillBorder, RoundedCornerShape(999.dp))
+                                .editorialClickable { onThemeChange(option) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(option.label, style = KoshType.pill, color = if (on) palette.onFill else palette.ink)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Hairline(soft = true)
+            }
+        }
         item { VaultSection("History & rules") }
         item {
             VaultRow("Categories", onClick = { showCategories = true }) {
@@ -235,6 +260,20 @@ fun VaultScreen(
                 ChevronIcon()
             }
         }
+        item {
+            VaultRow(
+                "Reset all transactions",
+                destructive = true,
+                onClick = { if (transactions.isNotEmpty()) confirmReset = true },
+            ) {
+                Text(
+                    if (transactions.isEmpty()) "Nothing to reset" else "${transactions.size} spend${if (transactions.size == 1) "" else "s"}",
+                    style = KoshType.sub.copy(fontSize = 13.5.sp),
+                    color = palette.sienna,
+                )
+                ChevronIcon(tint = palette.sienna)
+            }
+        }
         item { VaultSection("Data") }
         item {
             VaultRow("Export ledger", onClick = { showExport = true }) {
@@ -242,23 +281,10 @@ fun VaultScreen(
                 ChevronIcon()
             }
         }
-        item {
-            QuietLink(
-                "Reset all transactions",
-                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                color = palette.faint,
-                onClick = { if (transactions.isNotEmpty()) confirmReset = true },
-            )
-        }
     }
 
     if (showPermissions) {
-        ModalBottomSheet(
-            onDismissRequest = { showPermissions = false },
-            containerColor = palette.paper,
-            scrimColor = palette.scrim,
-            dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-        ) {
+        KoshModalSheet(onDismissRequest = { showPermissions = false }) {
             Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 28.dp)) {
                 Text("Permissions", style = KoshType.binTitle, color = palette.ink)
                 Text("Kosh captures spends on this phone and never uses the network.", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
@@ -302,12 +328,7 @@ fun VaultScreen(
     }
 
     if (showCategories) {
-        ModalBottomSheet(
-            onDismissRequest = { showCategories = false },
-            containerColor = palette.paper,
-            scrimColor = palette.scrim,
-            dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-        ) {
+        KoshModalSheet(onDismissRequest = { showCategories = false }) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 Text("Categories", style = KoshType.binTitle, color = palette.ink, modifier = Modifier.padding(horizontal = 26.dp))
                 Text("$builtIn built-in, $custom custom", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(horizontal = 26.dp, vertical = 6.dp))
@@ -337,12 +358,7 @@ fun VaultScreen(
     }
 
     if (showRules) {
-        ModalBottomSheet(
-            onDismissRequest = { showRules = false },
-            containerColor = palette.paper,
-            scrimColor = palette.scrim,
-            dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-        ) {
+        KoshModalSheet(onDismissRequest = { showRules = false }) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 Text("Merchant rules & templates", style = KoshType.section, color = palette.ink, modifier = Modifier.padding(horizontal = 26.dp))
                 LazyColumn(Modifier.heightIn(max = 520.dp).padding(top = 8.dp)) {
@@ -377,12 +393,7 @@ fun VaultScreen(
     }
 
     if (showExport) {
-        ModalBottomSheet(
-            onDismissRequest = { showExport = false },
-            containerColor = palette.paper,
-            scrimColor = palette.scrim,
-            dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-        ) {
+        KoshModalSheet(onDismissRequest = { showExport = false }) {
             Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 28.dp)) {
                 Text("Export ledger", style = KoshType.binTitle, color = palette.ink)
                 Text("Saved on this phone through the system file picker.", style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
@@ -418,6 +429,7 @@ fun VaultScreen(
             confirmLabel = "Reset",
             onConfirm = onResetAll,
             onDismiss = { confirmReset = false },
+            stacked = true,
         )
     }
     if (showBin) {
@@ -444,17 +456,27 @@ private fun VaultSection(title: String) {
 }
 
 @Composable
-private fun VaultRow(label: String, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {
+private fun VaultRow(
+    label: String,
+    onClick: (() -> Unit)? = null,
+    destructive: Boolean = false,
+    trailing: @Composable () -> Unit,
+) {
     val palette = LocalKoshPalette.current
     Column(Modifier.padding(horizontal = 26.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.editorialClickable(onClick = onClick) else Modifier)
                 .padding(vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = KoshType.name.copy(fontSize = 16.sp), color = palette.ink, modifier = Modifier.weight(1f))
+            Text(
+                label,
+                style = KoshType.name.copy(fontSize = 16.sp),
+                color = if (destructive) palette.sienna else palette.ink,
+                modifier = Modifier.weight(1f),
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 trailing()
             }
@@ -496,12 +518,7 @@ fun RecycleBinSheet(
     var confirmForever by remember { mutableStateOf<Long?>(null) }
     val now = System.currentTimeMillis()
     val palette = LocalKoshPalette.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = palette.paper,
-        scrimColor = palette.scrim,
-        dragHandle = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GrabHandle() } },
-    ) {
+    KoshModalSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 20.dp)) {
             Text("Recycle Bin", style = KoshType.binTitle, color = palette.ink)
             Text("Kept for 30 days before permanent removal", style = KoshType.sub.copy(fontSize = 13.5.sp), color = palette.muted, modifier = Modifier.padding(top = 6.dp))
@@ -568,6 +585,7 @@ fun RecycleBinSheet(
             confirmLabel = "Delete forever",
             onConfirm = onEmptyBin,
             onDismiss = { confirmEmpty = false },
+            stacked = true,
         )
     }
     confirmForever?.let { id ->
@@ -577,6 +595,7 @@ fun RecycleBinSheet(
             confirmLabel = "Delete forever",
             onConfirm = { onDeleteForever(id) },
             onDismiss = { confirmForever = null },
+            stacked = true,
         )
     }
 }

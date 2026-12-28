@@ -13,6 +13,7 @@ import com.sumitujjwal.kosh.domain.model.Direction
 import com.sumitujjwal.kosh.domain.model.InstrumentType
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
 import com.sumitujjwal.kosh.ingest.SmsBackfill
+import com.sumitujjwal.kosh.ui.theme.ThemePreference
 import com.sumitujjwal.kosh.work.QuietHoursSummaryWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,6 +41,7 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
         repo.parserTemplates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val quietHours: StateFlow<QuietHoursConfig> = app.settings.quietHours
     val backfillDays: StateFlow<Int> = app.settings.backfillDays
+    val themePreference: StateFlow<ThemePreference> = app.settings.themePreference
 
     val backfillStatus = MutableStateFlow(app.settings.lastBackfillSummary)
     val backfillRunning = MutableStateFlow(false)
@@ -88,6 +90,8 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBackfillDays(days: Int) = app.settings.setBackfillDays(days)
+
+    fun setThemePreference(preference: ThemePreference) = app.settings.setThemePreference(preference)
 
     fun runBackfill() {
         if (backfillRunning.value) return

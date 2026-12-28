@@ -3,14 +3,23 @@ package com.sumitujjwal.kosh.data
 import android.content.Context
 import com.sumitujjwal.kosh.domain.bin.BackfillDays
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
+import com.sumitujjwal.kosh.ui.theme.ThemePreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Small non-sensitive preferences (quiet hours, backfill state). */
+/** Small non-sensitive preferences (quiet hours, backfill state, theme). */
 class SettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("kosh_settings", Context.MODE_PRIVATE)
     private val _quiet = MutableStateFlow(readQuiet())
     val quietHours: StateFlow<QuietHoursConfig> = _quiet
+
+    private val _theme = MutableStateFlow(ThemePreference.fromStorage(prefs.getString(KEY_THEME, ThemePreference.SYSTEM.storage)))
+    val themePreference: StateFlow<ThemePreference> = _theme
+
+    fun setThemePreference(preference: ThemePreference) {
+        prefs.edit().putString(KEY_THEME, preference.storage).apply()
+        _theme.value = preference
+    }
 
     private fun readQuiet() = QuietHoursConfig(
         enabled = prefs.getBoolean(KEY_QUIET_ENABLED, true),
@@ -51,5 +60,6 @@ class SettingsStore(context: Context) {
         const val KEY_BACKFILL_DONE = "backfill_done"
         const val KEY_BACKFILL_SUMMARY = "backfill_summary"
         const val KEY_BACKFILL_DAYS = "backfill_days"
+        const val KEY_THEME = "theme_preference"
     }
 }
