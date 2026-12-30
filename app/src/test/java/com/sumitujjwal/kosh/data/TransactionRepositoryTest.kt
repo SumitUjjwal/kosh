@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -118,5 +119,74 @@ class TransactionRepositoryTest {
         val drafts = db.parserTemplateDao().all().filter { it.status == "DRAFT" }
         assertEquals(1, drafts.size)
         assertTrue(drafts[0].skeletonRegex.contains("{AMT}"))
+    }
+
+    @Test
+    fun renamingMerchantPersistsDisplayAndKeyWithoutChangingDedupeFields() = runTest {
+        val message = Samples.sms(Samples.HDFC_SMS, Samples.at(2026, 12, 28, 14, 30))
+        val created = repo.ingest(message) as IngestResult.Created
+        val before = created.txn
+        val rawBefore = db.rawEventDao().all().single()
+
+        repo.updateMerchant(before.id, "  Chai Point  ")
+
+        val after = repo.byId(before.id)!!
+        assertEquals("Chai Point", after.merchantDisplay)
+        assertEquals("chai point", after.merchantKey)
+        assertEquals(before.amountPaise, after.amountPaise)
+        assertEquals(before.timestamp, after.timestamp)
+        assertEquals(before.referenceId, after.referenceId)
+        assertEquals(before.source, after.source)
+        assertEquals(before.rawEventId, after.rawEventId)
+        assertEquals(before.accountLast4, after.accountLast4)
+        assertEquals(before.direction, after.direction)
+        val rawAfter = db.rawEventDao().all().single()
+        assertEquals(rawBefore.fingerprint, rawAfter.fingerprint)
+        assertEquals(rawBefore.id, rawAfter.id)
+        assertEquals(IngestResult.DuplicateEvent, repo.ingest(message))
+        assertEquals(1, repo.allNow().size)
+    }
+
+    @Test
+    fun placeholderMerchantsCannotCreateAutoTagRules() = runTest {
+        val placeholders = listOf("NA", "N/A", "Unknown", "UPI", "  ")
+        placeholders.forEachIndexed { index, name ->
+            val id = repo.addManual(
+                ManualExpense(17_000, name.ifBlank { "NA" }, Category.FOOD.id, InstrumentType.UPI, Samples.at(2026, 12, 20, 10, index), null),
+            )
+            if (name.isBlank()) repo.updateMerchant(id, "NA")
+            repo.confirmCategory(id, Category.FOOD.id, merchantName = name.ifBlank { "NA" }, learnRule = true)
+            repo.updateMerchant(id, name.ifBlank { "NA" }.trim().ifBlank { "NA" })
+            repo.confirmCategory(id, Category.FOOD.id, merchantName = name.trim().ifBlank { null }, learnRule = true)
+        }
+        assertTrue(db.merchantRuleDao().all().isEmpty())
+
+        val blankId = repo.addManual(
+            ManualExpense(18_000, "Cash expense", null, InstrumentType.CASH, Samples.at(2026, 12, 21), null),
+        )
+        repo.confirmCategory(blankId, Category.FOOD.id, merchantName = "Unknown", learnRule = true)
+        assertTrue(db.merchantRuleDao().all().none { it.pattern in setOf("na", "n/a", "unknown", "upi", "") })
+    }
+
+    @Test
+    fun renamedRealMerchantCanCreateAutoTagRule() = runTest {
+        val id = repo.addManual(
+            ManualExpense(17_000, "NA", Category.FOOD.id, InstrumentType.UPI, Samples.at(2026, 12, 22, 9, 15), null),
+        )
+        repo.confirmCategory(id, Category.FOOD.id, merchantName = "NA", learnRule = true)
+        assertTrue(db.merchantRuleDao().all().isEmpty())
+
+        repo.updateMerchant(id, "Chai Point")
+        val renamed = repo.byId(id)!!
+        assertEquals("Chai Point", renamed.merchantDisplay)
+        assertEquals("chai point", renamed.merchantKey)
+
+        repo.confirmCategory(id, Category.FOOD.id, learnRule = true)
+        val rules = db.merchantRuleDao().all()
+        assertEquals(1, rules.size)
+        assertEquals("chai point", rules[0].pattern)
+        assertEquals(Category.FOOD.id, rules[0].categoryId)
+        assertEquals("Chai Point", rules[0].displayName)
+        assertNull(repo.byId(id)!!.deletedAt)
     }
 }

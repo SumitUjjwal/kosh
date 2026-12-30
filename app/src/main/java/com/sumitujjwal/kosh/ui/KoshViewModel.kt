@@ -76,6 +76,10 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.confirmCategory(txnId, categoryId, merchantName, learnRule) }
     }
 
+    fun renameMerchant(txnId: Long, merchantName: String) {
+        viewModelScope.launch { repo.updateMerchant(txnId, merchantName) }
+    }
+
     fun ignore(txnId: Long) {
         viewModelScope.launch { repo.markTransferOrIgnore(txnId) }
     }

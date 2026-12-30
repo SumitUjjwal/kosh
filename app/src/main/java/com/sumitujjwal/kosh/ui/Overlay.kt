@@ -29,6 +29,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -142,9 +144,28 @@ fun KoshModalSheet(
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val maxSheetHeight = maxHeight * 0.94f
+            var dragOffset by remember { mutableFloatStateOf(0f) }
+            var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+            var dismissing by remember { mutableStateOf(false) }
+            val scrimProgress = if (sheetHeightPx > 1f) {
+                (dragOffset / sheetHeightPx).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            fun settleDrag(velocity: Float = 0f) {
+                if (dismissing) return
+                val offScreen = sheetHeightPx > 0f && dragOffset >= sheetHeightPx
+                if (dragOffset > SheetDismissPx || velocity > SheetDismissVelocity || offScreen) {
+                    dismissing = true
+                    onDismissRequest()
+                } else {
+                    dragOffset = 0f
+                }
+            }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = 1f - scrimProgress }
                     .background(palette.scrim)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -152,15 +173,7 @@ fun KoshModalSheet(
                         onClick = onDismissRequest,
                     ),
             )
-            var dragOffset by remember { mutableFloatStateOf(0f) }
-            fun settleDrag(velocity: Float = 0f) {
-                if (dragOffset > SheetDismissPx || velocity > SheetDismissVelocity) {
-                    onDismissRequest()
-                }
-                dragOffset = 0f
-            }
-            val nestedScrollConnection = remember(onDismissRequest) {
-                object : NestedScrollConnection {
+            val nestedScrollConnection = object : NestedScrollConnection {
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                         val delta = available.y
                         if (delta < 0f && dragOffset > 0f) {
@@ -180,25 +193,37 @@ fun KoshModalSheet(
                         val delta = available.y
                         if (delta > 0f) {
                             dragOffset += delta
+                            if (sheetHeightPx > 0f && dragOffset >= sheetHeightPx) {
+                                settleDrag()
+                            }
                             return Offset(0f, delta)
                         }
                         return Offset.Zero
                     }
 
-                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                        settleDrag(available.y)
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (dragOffset > 0f) {
+                            settleDrag(available.y)
+                            return available
+                        }
                         return Velocity.Zero
                     }
-                }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (dragOffset > 0f) settleDrag(available.y)
+                        return Velocity.Zero
+                    }
             }
             val draggableState = rememberDraggableState { delta ->
                 dragOffset = (dragOffset + delta).coerceAtLeast(0f)
+                if (sheetHeightPx > 0f && dragOffset >= sheetHeightPx) settleDrag()
             }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
                     .graphicsLayer { translationY = dragOffset.coerceAtLeast(0f) }
                     .clip(KoshSheetShape)
                     .background(palette.paper)

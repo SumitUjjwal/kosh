@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -470,9 +472,11 @@ fun UnderlineField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val palette = LocalKoshPalette.current
-    Column(modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth()) {
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -483,7 +487,9 @@ fun UnderlineField(
                 color = palette.ink,
             ),
             cursorBrush = SolidColor(palette.forest),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            modifier = modifier.fillMaxWidth().padding(bottom = 10.dp),
             decorationBox = { inner ->
                 if (value.isEmpty()) Text(placeholder, color = palette.faint, fontSize = 16.sp, fontFamily = PlusJakartaSans)
                 inner()

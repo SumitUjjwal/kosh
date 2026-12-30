@@ -55,6 +55,8 @@ import com.sumitujjwal.kosh.data.db.TransactionEntity
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
 import com.sumitujjwal.kosh.domain.model.InstrumentType
+import com.sumitujjwal.kosh.domain.model.MerchantNames
+import com.sumitujjwal.kosh.domain.parser.TransactionParser
 import com.sumitujjwal.kosh.domain.period.MonthSelection
 import com.sumitujjwal.kosh.domain.period.Periods
 import com.sumitujjwal.kosh.domain.search.SearchableTxn
@@ -730,13 +732,16 @@ fun ReviewCard(
         )
         Spacer(Modifier.height(16.dp))
         UnderlineField(merchant, { merchant = it }, "Merchant / shop")
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Always tag this merchant", style = KoshType.name.copy(fontSize = 14.sp), color = palette.ink)
-                Text("Applies to future spends from this shop", style = KoshType.sub, color = palette.muted)
+        val canLearn = MerchantNames.canLearnRule(merchant, TransactionParser.merchantKey(merchant))
+        if (canLearn) {
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Always tag this merchant", style = KoshType.name.copy(fontSize = 14.sp), color = palette.ink)
+                    Text("Applies to future spends from this shop", style = KoshType.sub, color = palette.muted)
+                }
+                KoshSwitch(learn) { learn = it }
             }
-            KoshSwitch(learn) { learn = it }
         }
         Spacer(Modifier.height(16.dp))
         Text("CATEGORY", style = KoshType.kicker, color = palette.faint)
@@ -744,7 +749,7 @@ fun ReviewCard(
         CategoryPills(
             current = txn.categoryId,
             options = catalog.spendOptions.filter { it.id != Category.TRANSFER.id },
-            onPick = { onConfirm(it, merchant, learn) },
+            onPick = { onConfirm(it, merchant, learn && canLearn) },
             onCreateCategory = onCreateCategory,
         )
         QuietLink("Mark as transfer / ignore", modifier = Modifier.fillMaxWidth().padding(top = 8.dp), onClick = onIgnore)

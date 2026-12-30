@@ -17,6 +17,7 @@ import com.sumitujjwal.kosh.domain.bin.RecycleBin
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
 import com.sumitujjwal.kosh.domain.model.CategoryOption
+import com.sumitujjwal.kosh.domain.model.MerchantNames
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import com.sumitujjwal.kosh.domain.model.Direction
@@ -258,24 +259,35 @@ class TransactionRepository(
         learnRule: Boolean = true,
     ) = mutex.withLock {
         val txn = txns.byId(txnId) ?: return@withLock
-        val display = merchantName?.trim()?.takeIf { it.isNotEmpty() } ?: txn.merchantDisplay
+        val incomingName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
+        val display = incomingName ?: txn.merchantDisplay
+        val incomingKey = incomingName?.let(TransactionParser::merchantKey)
+        val key = when {
+            incomingKey != null && (
+                txn.merchantKey.isNullOrBlank() ||
+                    MerchantNames.isGenericPlaceholder(txn.merchantDisplay) ||
+                    MerchantNames.isGenericPlaceholder(txn.merchantKey)
+                ) -> incomingKey
+            else -> txn.merchantKey ?: incomingKey ?: TransactionParser.merchantKey(display)
+        }
         txns.update(
             txn.copy(
                 categoryId = categoryId,
                 status = TxnStatus.CONFIRMED.name,
                 merchantDisplay = display,
+                merchantKey = key,
                 reviewDeferred = false,
             ),
         )
-        val pattern = txn.merchantKey ?: TransactionParser.merchantKey(display)
-        if (learnRule && pattern != null && categoryId != Category.TRANSFER.id) {
-            val existing = rules.byPattern(pattern)
+        val pattern = key
+        if (learnRule && categoryId != Category.TRANSFER.id && MerchantNames.canLearnRule(display, pattern)) {
+            val existing = rules.byPattern(pattern!!)
             rules.upsert(
                 MerchantRuleEntity(
                     id = existing?.id ?: 0,
                     pattern = pattern,
                     categoryId = categoryId,
-                    displayName = merchantName?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.displayName,
+                    displayName = incomingName ?: existing?.displayName ?: display,
                     matchCount = (existing?.matchCount ?: 0) + 1,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                 ),
@@ -285,6 +297,19 @@ class TransactionRepository(
                 txns.update(it.copy(categoryId = categoryId, status = TxnStatus.AUTO.name))
             }
         }
+    }
+
+    /** Rename a stored spend without changing amount, date, UTR, source, or SMS dedupe identity. */
+    suspend fun updateMerchant(txnId: Long, merchantName: String) = mutex.withLock {
+        val txn = txns.byId(txnId) ?: return@withLock
+        val display = merchantName.trim().replace(Regex("\\s+"), " ")
+        if (display.isEmpty()) return@withLock
+        txns.update(
+            txn.copy(
+                merchantDisplay = display,
+                merchantKey = TransactionParser.merchantKey(display),
+            ),
+        )
     }
 
     suspend fun markTransferOrIgnore(txnId: Long) = mutex.withLock {

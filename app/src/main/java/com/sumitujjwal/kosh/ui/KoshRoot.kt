@@ -32,12 +32,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -50,17 +53,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sumitujjwal.kosh.R
+import com.sumitujjwal.kosh.data.db.MerchantRuleEntity
 import com.sumitujjwal.kosh.data.db.TransactionEntity
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.Direction
 import com.sumitujjwal.kosh.domain.model.InstrumentType
+import com.sumitujjwal.kosh.domain.model.MerchantNames
+import com.sumitujjwal.kosh.domain.parser.TransactionParser
 import com.sumitujjwal.kosh.domain.period.MonthSelection
 import com.sumitujjwal.kosh.domain.period.Periods
 import com.sumitujjwal.kosh.export.Exporter
@@ -297,7 +308,9 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
             KoshModalSheet(onDismissRequest = { selectedId = null }) {
                 TransactionDetailSheet(
                     txn = txn,
+                    rules = rules,
                     onConfirm = { c, m, learn -> vm.confirm(txn.id, c, m, learn) },
+                    onRename = { vm.renameMerchant(txn.id, it) },
                     onIgnore = { vm.ignore(txn.id); selectedId = null },
                     onMoveToBin = { vm.moveToBin(txn.id); selectedId = null },
                     onCreateCategory = vm::createCategory,
@@ -346,17 +359,24 @@ private fun EditorialNav(tab: Tab, pendingCount: Int, onTab: (Tab) -> Unit) {
 @Composable
 fun TransactionDetailSheet(
     txn: TransactionEntity,
+    rules: List<MerchantRuleEntity> = emptyList(),
     onConfirm: (String, String?, Boolean) -> Unit,
+    onRename: (String) -> Unit = {},
     onIgnore: () -> Unit,
     onMoveToBin: () -> Unit,
     onCreateCategory: suspend (String, Int) -> String?,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
-    var learn by remember(txn.id) { mutableStateOf(true) }
     var category by remember(txn.id) { mutableStateOf(txn.categoryId) }
+    var editingMerchant by remember(txn.id) { mutableStateOf(false) }
+    val merchant = txn.merchantDisplay ?: "Unknown"
+    val merchantKey = txn.merchantKey ?: TransactionParser.merchantKey(merchant)
+    val ruleExists = merchantKey != null && rules.any { it.pattern.equals(merchantKey, ignoreCase = true) }
+    var learn by remember(txn.id, merchantKey) { mutableStateOf(ruleExists) }
     val catalog = LocalCategoryCatalog.current
     val palette = LocalKoshPalette.current
     val credit = txn.direction == "CREDIT"
+    val canLearn = MerchantNames.canLearnRule(merchant, merchantKey)
     Column(
         Modifier.padding(horizontal = 26.dp).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -366,7 +386,15 @@ fun TransactionDetailSheet(
         } else {
             HeroAmount(txn.amountPaise, style = KoshType.detailAmount, credit = credit)
             Spacer(Modifier.height(10.dp))
-            Text(txn.merchantDisplay ?: "Unknown", style = KoshType.name.copy(fontSize = 20.sp), color = palette.ink, textAlign = TextAlign.Center)
+            MerchantTitleEditor(
+                merchant = merchant,
+                editing = editingMerchant,
+                onEditingChange = { editingMerchant = it },
+                onSave = { name ->
+                    onRename(name)
+                    editingMerchant = false
+                },
+            )
             Spacer(Modifier.height(6.dp))
             Text(Dates.detailWhen(txn.timestamp), style = KoshType.sub.copy(fontSize = 13.5.sp), color = palette.muted)
             Spacer(Modifier.height(22.dp))
@@ -387,13 +415,12 @@ fun TransactionDetailSheet(
                     options = catalog.spendOptions,
                     onPick = { id ->
                         category = id
-                        onConfirm(id, null, learn)
+                        onConfirm(id, null, learn && canLearn)
                     },
                     onCreateCategory = onCreateCategory,
                 )
             }
-            val merchant = txn.merchantDisplay
-            if (!merchant.isNullOrBlank() && category != null) {
+            if (canLearn && category != null) {
                 Spacer(Modifier.height(16.dp))
                 Hairline()
                 Row(
@@ -431,6 +458,68 @@ fun TransactionDetailSheet(
             onDismiss = { confirmDelete = false },
             stacked = true,
         )
+    }
+}
+
+@Composable
+private fun MerchantTitleEditor(
+    merchant: String,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val palette = LocalKoshPalette.current
+    val placeholder = MerchantNames.isGenericPlaceholder(merchant)
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var draft by remember(merchant, editing) { mutableStateOf(if (placeholder) "" else merchant) }
+    fun save() {
+        val name = draft.trim()
+        if (name.isNotEmpty()) onSave(name) else onEditingChange(false)
+        keyboard?.hide()
+    }
+    LaunchedEffect(editing) {
+        if (editing) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    if (!editing) {
+        Row(
+            Modifier.clickable { onEditingChange(true) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(merchant, style = KoshType.name.copy(fontSize = 20.sp), color = palette.ink, textAlign = TextAlign.Center)
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painterResource(R.drawable.ic_edit),
+                contentDescription = "Edit merchant",
+                tint = palette.faint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        UnderlineField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = "Merchant / shop",
+            modifier = Modifier.focusRequester(focusRequester),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            QuietLink("Cancel", onClick = {
+                onEditingChange(false)
+                keyboard?.hide()
+            })
+            QuietLink("Save", color = palette.ink, onClick = { save() })
+        }
     }
 }
 
