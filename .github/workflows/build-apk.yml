@@ -32,6 +32,14 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Cache Maven local repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-m2-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-m2-
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
@@ -83,7 +91,7 @@ jobs:
           printf '%s\n' "$certs"
           actual_cert_sha256="$(
             printf '%s\n' "$certs" \
-              | awk -F': ' '/certificate SHA-256 digest:/{print $2; exit}' \
+              | awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' \
               | tr -d ':[:space:]' \
               | tr 'A-F' 'a-f'
           )"
