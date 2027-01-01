@@ -31,6 +31,7 @@ import com.sumitujjwal.kosh.domain.parser.ShippedTemplates
 import com.sumitujjwal.kosh.domain.parser.TemplateLearner
 import com.sumitujjwal.kosh.domain.parser.TransactionParser
 import com.sumitujjwal.kosh.domain.parser.TwelveHourSmsRepair
+import com.sumitujjwal.kosh.export.JsonImporter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +42,23 @@ sealed class IngestResult {
     data class Merged(val txn: TransactionEntity) : IngestResult()
     data object DuplicateEvent : IngestResult()
     data object NotATransaction : IngestResult()
+}
+
+data class ImportCommitResult(
+    val imported: Int,
+    val duplicatesSkipped: Int,
+    val invalidSkipped: Int,
+    val error: String? = null,
+) {
+    fun describe(): String = when {
+        error != null -> error
+        imported == 0 && duplicatesSkipped == 0 && invalidSkipped == 0 -> "Nothing to import"
+        else -> buildString {
+            append("Imported $imported")
+            if (duplicatesSkipped > 0) append(" · skipped $duplicatesSkipped duplicate${if (duplicatesSkipped == 1) "" else "s"}")
+            if (invalidSkipped > 0) append(" · skipped $invalidSkipped invalid")
+        }
+    }
 }
 
 data class ManualExpense(
@@ -356,6 +374,22 @@ class TransactionRepository(
         txns.softDeleteAll(now)
     }
 
+    suspend fun activeInRange(fromInclusive: Long, toInclusive: Long): List<TransactionEntity> =
+        txns.activeBetween(fromInclusive, toInclusive)
+
+    /**
+     * Soft-delete active transactions whose timestamps fall in [[fromInclusive], [toInclusive]].
+     * Rows move to the Recycle Bin the same way as [resetAllTransactions], including manual entries.
+     */
+    suspend fun resetTransactionsInRange(
+        fromInclusive: Long,
+        toInclusive: Long,
+        now: Long = System.currentTimeMillis(),
+    ): Int = mutex.withLock {
+        if (fromInclusive > toInclusive) return@withLock 0
+        txns.softDeleteBetween(fromInclusive, toInclusive, now)
+    }
+
     suspend fun restoreFromBin(txnId: Long) = txns.restore(txnId)
 
     suspend fun restoreAllFromBin() = txns.restoreAll()
@@ -423,6 +457,47 @@ class TransactionRepository(
     suspend fun allNow(): List<TransactionEntity> = txns.all()
 
     suspend fun byId(id: Long): TransactionEntity? = txns.byId(id)
+
+    suspend fun previewImport(json: String): JsonImporter.Classification {
+        val parsed = JsonImporter.parse(json)
+        return JsonImporter.classify(parsed, txns.allIncludingDeleted(), catalogNow())
+    }
+
+    /**
+     * Insert classified import rows as IMPORT-sourced transactions.
+     * Re-checks duplicates against the live ledger so a second import of the same file is a no-op.
+     * Imported spends never enqueue review notifications.
+     */
+    suspend fun commitImport(json: String): ImportCommitResult = mutex.withLock {
+        val preview = JsonImporter.classify(JsonImporter.parse(json), txns.allIncludingDeleted(), catalogNow())
+        if (preview.parseError != null) {
+            return@withLock ImportCommitResult(0, preview.duplicateCount, preview.invalidCount, preview.parseError)
+        }
+        preview.fresh.forEach { row ->
+            val parsed = row.parsed
+            txns.insert(
+                TransactionEntity(
+                    amountPaise = parsed.amountPaise,
+                    direction = parsed.direction.name,
+                    merchantDisplay = parsed.merchant?.ifBlank { null } ?: if (parsed.direction == Direction.CREDIT) "Income" else "Imported",
+                    merchantKey = TransactionParser.merchantKey(parsed.merchant),
+                    categoryId = row.categoryId,
+                    instrumentType = parsed.instrument.name,
+                    accountLast4 = parsed.accountLast4,
+                    bankName = parsed.bank,
+                    referenceId = parsed.referenceId,
+                    timestamp = parsed.timestamp,
+                    source = EventSource.IMPORT.name,
+                    status = row.status.name,
+                    note = parsed.note,
+                    viaUpi = parsed.instrument == InstrumentType.UPI,
+                    reviewNotified = true,
+                    reviewDeferred = false,
+                ),
+            )
+        }
+        ImportCommitResult(preview.newCount, preview.duplicateCount, preview.invalidCount, null)
+    }
 
     companion object {
         fun fingerprint(source: EventSource, origin: String?, text: String, receivedAt: Long): String {

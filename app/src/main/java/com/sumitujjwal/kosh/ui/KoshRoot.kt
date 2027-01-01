@@ -75,6 +75,7 @@ import com.sumitujjwal.kosh.domain.parser.TransactionParser
 import com.sumitujjwal.kosh.domain.period.MonthSelection
 import com.sumitujjwal.kosh.domain.period.Periods
 import com.sumitujjwal.kosh.export.Exporter
+import com.sumitujjwal.kosh.export.JsonImporter
 import com.sumitujjwal.kosh.ui.theme.KoshType
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
 import kotlinx.coroutines.launch
@@ -106,6 +107,9 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var merchantSheet by remember { mutableStateOf<String?>(null) }
     var exportFormat by remember { mutableStateOf<String?>(null) }
+    var importJson by remember { mutableStateOf<String?>(null) }
+    var importPreview by remember { mutableStateOf<JsonImporter.Classification?>(null) }
+    var importBusy by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var pulseSearchOpen by rememberSaveable { mutableStateOf(false) }
     var insightsSearchOpen by rememberSaveable { mutableStateOf(false) }
@@ -129,6 +133,21 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                 val content = if (fmt == "csv") Exporter.toCsv(rows) else Exporter.toJson(rows)
                 context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
             }
+        }
+    }
+
+    val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val json = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (json == null) {
+                Toast.makeText(context, "Could not read that file", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            importJson = json
+            importPreview = vm.previewImport(json)
         }
     }
 
@@ -253,6 +272,29 @@ fun KoshRoot(openReview: Boolean = false, vm: KoshViewModel = viewModel()) {
                     onCreateCategory = vm::createCategory,
                     onDeleteCategory = vm::deleteCategory,
                     onResetAll = vm::resetAll,
+                    onResetRange = vm::resetRange,
+                    onImport = { openDoc.launch(arrayOf("application/json")) },
+                    importPreview = importPreview,
+                    importBusy = importBusy,
+                    onConfirmImport = {
+                        val json = importJson
+                        if (json != null && !importBusy) {
+                            importBusy = true
+                            scope.launch {
+                                val result = vm.commitImport(json)
+                                importBusy = false
+                                importPreview = null
+                                importJson = null
+                                Toast.makeText(context, result.describe(), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onDismissImportPreview = {
+                        if (!importBusy) {
+                            importPreview = null
+                            importJson = null
+                        }
+                    },
                     onRestore = vm::restore,
                     onRestoreAll = vm::restoreAll,
                     onDeleteForever = vm::deleteForever,

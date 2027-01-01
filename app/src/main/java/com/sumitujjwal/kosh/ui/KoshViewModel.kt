@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sumitujjwal.kosh.KoshApp
+import com.sumitujjwal.kosh.data.ImportCommitResult
 import com.sumitujjwal.kosh.data.ManualExpense
+import com.sumitujjwal.kosh.export.JsonImporter
 import com.sumitujjwal.kosh.data.db.MerchantRuleEntity
 import com.sumitujjwal.kosh.data.db.ParserTemplateEntity
 import com.sumitujjwal.kosh.data.db.TransactionEntity
@@ -124,6 +126,9 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Recycle Bin ----
     fun moveToBin(id: Long) { viewModelScope.launch { repo.moveToBin(id) } }
     fun resetAll() { viewModelScope.launch { repo.resetAllTransactions() } }
+    fun resetRange(fromInclusive: Long, toInclusive: Long) {
+        viewModelScope.launch { repo.resetTransactionsInRange(fromInclusive, toInclusive) }
+    }
     fun restore(id: Long) { viewModelScope.launch { repo.restoreFromBin(id) } }
     fun restoreAll() { viewModelScope.launch { repo.restoreAllFromBin() } }
     fun deleteForever(id: Long) { viewModelScope.launch { repo.deleteForever(id) } }
@@ -134,4 +139,8 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCategory(id: String) { viewModelScope.launch { repo.deleteCustomCategory(id) } }
 
     suspend fun exportRows(): List<TransactionEntity> = repo.allNow()
+
+    suspend fun previewImport(json: String): JsonImporter.Classification = repo.previewImport(json)
+
+    suspend fun commitImport(json: String): ImportCommitResult = repo.commitImport(json)
 }

@@ -1,7 +1,7 @@
 package com.sumitujjwal.kosh.domain.model
 
 /** Where a raw event / transaction came from. */
-enum class EventSource { SMS, NOTIFICATION, MANUAL }
+enum class EventSource { SMS, NOTIFICATION, MANUAL, IMPORT }
 
 enum class Direction { DEBIT, CREDIT }
 

@@ -32,11 +32,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -62,10 +65,16 @@ import com.sumitujjwal.kosh.domain.bin.BackfillDays
 import com.sumitujjwal.kosh.domain.bin.RecycleBin
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
+import com.sumitujjwal.kosh.domain.period.DayBounds
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
+import com.sumitujjwal.kosh.export.JsonImporter
 import com.sumitujjwal.kosh.ui.theme.KoshType
 import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
 import com.sumitujjwal.kosh.ui.theme.ThemePreference
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 fun hasSmsPermission(c: Context) =
@@ -103,6 +112,12 @@ fun VaultScreen(
     onCreateCategory: suspend (String, Int) -> String?,
     onDeleteCategory: (String) -> Unit,
     onResetAll: () -> Unit,
+    onResetRange: (Long, Long) -> Unit,
+    onImport: () -> Unit,
+    importPreview: JsonImporter.Classification? = null,
+    importBusy: Boolean = false,
+    onConfirmImport: () -> Unit = {},
+    onDismissImportPreview: () -> Unit = {},
     onRestore: (Long) -> Unit,
     onRestoreAll: () -> Unit,
     onDeleteForever: (Long) -> Unit,
@@ -113,6 +128,10 @@ fun VaultScreen(
 ) {
     var showBin by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var showRangeReset by remember { mutableStateOf(false) }
+    var confirmRangeReset by remember { mutableStateOf(false) }
+    var rangeFrom by remember { mutableStateOf<LocalDate?>(null) }
+    var rangeTo by remember { mutableStateOf<LocalDate?>(null) }
     var deleteCategoryId by remember { mutableStateOf<String?>(null) }
     var showNewCategory by remember { mutableStateOf(false) }
     var showPermissions by remember { mutableStateOf(false) }
@@ -264,6 +283,20 @@ fun VaultScreen(
         }
         item {
             VaultRow(
+                "Reset a date range",
+                destructive = true,
+                onClick = { showRangeReset = true },
+            ) {
+                Text(
+                    if (transactions.isEmpty()) "Nothing to reset" else "Pick from – to",
+                    style = KoshType.sub.copy(fontSize = 13.5.sp),
+                    color = palette.sienna,
+                )
+                ChevronIcon(tint = palette.sienna)
+            }
+        }
+        item {
+            VaultRow(
                 "Reset all transactions",
                 destructive = true,
                 onClick = { if (transactions.isNotEmpty()) confirmReset = true },
@@ -280,6 +313,12 @@ fun VaultScreen(
         item {
             VaultRow("Export ledger", onClick = { showExport = true }) {
                 Text("CSV · JSON", style = KoshType.sub.copy(fontSize = 13.5.sp), color = palette.muted)
+                ChevronIcon()
+            }
+        }
+        item {
+            VaultRow("Import from JSON", onClick = onImport) {
+                Text("Kosh export or custom", style = KoshType.sub.copy(fontSize = 13.5.sp), color = palette.muted)
                 ChevronIcon()
             }
         }
@@ -432,6 +471,46 @@ fun VaultScreen(
             onConfirm = onResetAll,
             onDismiss = { confirmReset = false },
             stacked = true,
+        )
+    }
+    if (showRangeReset) {
+        DateRangeResetSheet(
+            transactions = transactions,
+            onDismiss = { showRangeReset = false },
+            onConfirm = { from, to ->
+                rangeFrom = from
+                rangeTo = to
+                confirmRangeReset = true
+            },
+        )
+    }
+    val pendingFrom = rangeFrom
+    val pendingTo = rangeTo
+    if (confirmRangeReset && pendingFrom != null && pendingTo != null) {
+        val zone = ZoneId.systemDefault()
+        val fromMs = DayBounds.startOfDay(pendingFrom, zone)
+        val toMs = DayBounds.endOfDay(pendingTo, zone)
+        val matching = transactions.filter { it.timestamp in fromMs..toMs }
+        val total = matching.sumOf { it.amountPaise }
+        ConfirmDialog(
+            title = "Reset this date range?",
+            message = "${matching.size} transaction${if (matching.size == 1) "" else "s"} · ${Money.format(total)} from ${rangeDayLabel(pendingFrom)} to ${rangeDayLabel(pendingTo)} will move to the Recycle Bin for 30 days, where you can restore them. After 30 days they are permanently deleted. Learned rules and categories are kept.",
+            confirmLabel = "Reset",
+            onConfirm = {
+                onResetRange(fromMs, toMs)
+                confirmRangeReset = false
+                showRangeReset = false
+            },
+            onDismiss = { confirmRangeReset = false },
+            stacked = true,
+        )
+    }
+    importPreview?.let { preview ->
+        ImportPreviewSheet(
+            preview = preview,
+            busy = importBusy,
+            onImport = onConfirmImport,
+            onDismiss = onDismissImportPreview,
         )
     }
     if (showBin) {
@@ -599,5 +678,147 @@ fun RecycleBinSheet(
             onDismiss = { confirmForever = null },
             stacked = true,
         )
+    }
+}
+
+private val rangeDayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+private fun rangeDayLabel(date: LocalDate): String = date.format(rangeDayFormat)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateRangeResetSheet(
+    transactions: List<TransactionEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate, LocalDate) -> Unit,
+) {
+    val palette = LocalKoshPalette.current
+    val pickerState = rememberDateRangePickerState()
+    val from = pickerState.selectedStartDateMillis?.let(DayBounds::localDateFromPickerUtc)
+    val to = pickerState.selectedEndDateMillis?.let(DayBounds::localDateFromPickerUtc)
+    val zone = ZoneId.systemDefault()
+    val rangeReady = from != null && to != null && !from.isAfter(to)
+    val matching = if (rangeReady) {
+        val fromMs = DayBounds.startOfDay(from!!, zone)
+        val toMs = DayBounds.endOfDay(to!!, zone)
+        transactions.filter { it.timestamp in fromMs..toMs }
+    } else {
+        emptyList()
+    }
+    val total = matching.sumOf { it.amountPaise }
+    val canReset = rangeReady && matching.isNotEmpty()
+    KoshModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .padding(horizontal = 26.dp)
+                .padding(bottom = 20.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text("Reset a date range", style = KoshType.binTitle, color = palette.ink)
+            Text(
+                "Whole days in this phone's time zone, including the From and To dates.",
+                style = KoshType.sub,
+                color = palette.muted,
+                modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+            )
+            DateRangePicker(
+                state = pickerState,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+                title = {
+                    Text(
+                        "Select dates",
+                        style = KoshType.kicker,
+                        color = palette.faint,
+                        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+                    )
+                },
+                headline = {
+                    val headline = when {
+                        from != null && to != null -> "${rangeDayLabel(from)} – ${rangeDayLabel(to)}"
+                        from != null -> "${rangeDayLabel(from)} – …"
+                        else -> "From – To"
+                    }
+                    Text(headline, style = KoshType.section, color = palette.ink, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                },
+                showModeToggle = false,
+                colors = DatePickerDefaults.colors(
+                    containerColor = palette.paper,
+                    titleContentColor = palette.ink,
+                    headlineContentColor = palette.ink,
+                    weekdayContentColor = palette.muted,
+                    subheadContentColor = palette.muted,
+                    navigationContentColor = palette.ink,
+                    yearContentColor = palette.ink,
+                    currentYearContentColor = palette.forest,
+                    selectedYearContentColor = palette.onFill,
+                    selectedYearContainerColor = palette.fill,
+                    dayContentColor = palette.ink,
+                    disabledDayContentColor = palette.faint,
+                    selectedDayContentColor = palette.onFill,
+                    selectedDayContainerColor = palette.fill,
+                    todayContentColor = palette.forest,
+                    todayDateBorderColor = palette.forest,
+                    dayInSelectionRangeContentColor = palette.ink,
+                    dayInSelectionRangeContainerColor = palette.barTrack,
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when {
+                    from == null || to == null -> "Pick a From date and a To date"
+                    from.isAfter(to) -> "From must be on or before To"
+                    matching.isEmpty() -> "0 transactions · ${Money.format(0)}"
+                    else -> "${matching.size} transaction${if (matching.size == 1) "" else "s"} · ${Money.format(total)}"
+                },
+                style = KoshType.name.copy(fontSize = 15.sp),
+                color = if (canReset) palette.ink else palette.muted,
+            )
+            Spacer(Modifier.height(16.dp))
+            FillButton("Reset", enabled = canReset) {
+                if (from != null && to != null) onConfirm(from, to)
+            }
+            QuietLink("Cancel", modifier = Modifier.fillMaxWidth(), onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun ImportPreviewSheet(
+    preview: JsonImporter.Classification,
+    busy: Boolean,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalKoshPalette.current
+    val canImport = preview.parseError == null && preview.newCount > 0 && !busy
+    KoshModalSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 20.dp)) {
+            Text("Import from JSON", style = KoshType.binTitle, color = palette.ink)
+            Text(
+                preview.parseError
+                    ?: "${preview.newCount} new · ${preview.duplicateCount} duplicates skipped · ${preview.invalidCount} invalid",
+                style = KoshType.name.copy(fontSize = 15.sp),
+                color = palette.ink,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            val span = when {
+                preview.spanStart != null && preview.spanEnd != null && preview.spanStart == preview.spanEnd ->
+                    Dates.dayLabel(preview.spanStart)
+                preview.spanStart != null && preview.spanEnd != null ->
+                    "${Dates.dayLabel(preview.spanStart)} – ${Dates.dayLabel(preview.spanEnd)}"
+                else -> null
+            }
+            span?.let {
+                Text(it, style = KoshType.sub, color = palette.muted, modifier = Modifier.padding(top = 6.dp))
+            }
+            Text(
+                "Duplicates are skipped by export id, UTR, or the same amount, direction, merchant, and time within a minute.",
+                style = KoshType.sub,
+                color = palette.muted,
+                modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+            )
+            FillButton(if (busy) "Importing…" else "Import", enabled = canImport, onClick = onImport)
+            QuietLink("Cancel", modifier = Modifier.fillMaxWidth(), onClick = onDismiss)
+        }
     }
 }

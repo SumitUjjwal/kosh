@@ -478,7 +478,11 @@ fun TransactionRow(txn: TransactionEntity, showDate: Boolean = false, onClick: (
                 val meta = listOfNotNull(
                     category,
                     account.takeIf { it.isNotBlank() },
-                    if (txn.source == "MANUAL") "Manual" else null,
+                    when (txn.source) {
+                        "MANUAL" -> "Manual"
+                        "IMPORT" -> "Import"
+                        else -> null
+                    },
                     if (showDate) Dates.dayLabel(txn.timestamp) else null,
                     Dates.timeLabel(txn.timestamp),
                 ).joinToString(" · ")

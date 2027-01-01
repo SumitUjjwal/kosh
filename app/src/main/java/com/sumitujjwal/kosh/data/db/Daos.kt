@@ -75,6 +75,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE timestamp BETWEEN :from AND :to")
     suspend fun between(from: Long, to: Long): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE deletedAt IS NULL AND timestamp >= :fromInclusive AND timestamp <= :toInclusive ORDER BY timestamp DESC, id DESC")
+    suspend fun activeBetween(fromInclusive: Long, toInclusive: Long): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE deletedAt IS NULL AND direction = 'DEBIT' AND linkedRefundId IS NULL")
     suspend fun unrefundedDebits(): List<TransactionEntity>
 
@@ -97,6 +100,9 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET deletedAt = :now WHERE deletedAt IS NULL")
     suspend fun softDeleteAll(now: Long): Int
+
+    @Query("UPDATE transactions SET deletedAt = :now WHERE deletedAt IS NULL AND timestamp >= :fromInclusive AND timestamp <= :toInclusive")
+    suspend fun softDeleteBetween(fromInclusive: Long, toInclusive: Long, now: Long): Int
 
     @Query("UPDATE transactions SET deletedAt = NULL WHERE id = :id")
     suspend fun restore(id: Long)
