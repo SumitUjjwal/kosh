@@ -24,6 +24,7 @@ class KoshApp : Application() {
         ReviewNotificationManager.ensureChannels(this)
         appScope.launch {
             repository.seedShippedTemplates()
+            runCatching { repository.repairTwelveHourSmsTimes() }
             runCatching { repository.purgeExpiredDeletedTransactions() }
         }
         runCatching { QuietHoursSummaryWorker.scheduleNext(this) }

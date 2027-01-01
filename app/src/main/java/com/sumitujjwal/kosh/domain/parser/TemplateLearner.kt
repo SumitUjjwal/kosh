@@ -19,7 +19,7 @@ object TemplateLearner {
 
     private val AMOUNT = Regex("(?i)(?:Rs\\.?|INR|₹)\\s*[\\d,]+(?:\\.\\d{1,2})?")
     private val BALANCE = Regex("(?i)(?:Avl\\.?\\s*Bal|Avlbl\\s*Amt|Available\\s*(?:Bal(?:ance)?|Limit)|Total\\s*Bal|Bal)\\s*[:.]?\\s*(?:Rs\\.?|INR|₹)?\\s*[\\d,]+(?:\\.\\d{1,2})?(?:\\s*(?:CR|DR))?")
-    private val DATE = Regex("\\b(?:\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?|\\d{1,2}[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?)\\b")
+    private val DATE = Regex("\\b(?:\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\.?)?)?|\\d{1,2}[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\.?)?)?)(?![0-9A-Za-z])")
     private val MASKED_ACCT = Regex("\\b(?:[xX*]{2,}\\d{2,6}|\\.{2,}\\d{2,6})\\b")
 
     fun skeletonize(rawText: String, parsed: ParsedTransaction?): LearnedSkeleton {

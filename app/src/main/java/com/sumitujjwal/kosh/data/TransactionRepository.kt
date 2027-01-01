@@ -30,6 +30,7 @@ import com.sumitujjwal.kosh.domain.model.TxnStatus
 import com.sumitujjwal.kosh.domain.parser.ShippedTemplates
 import com.sumitujjwal.kosh.domain.parser.TemplateLearner
 import com.sumitujjwal.kosh.domain.parser.TransactionParser
+import com.sumitujjwal.kosh.domain.parser.TwelveHourSmsRepair
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,6 +93,28 @@ class TransactionRepository(
                 ),
             )
         }
+    }
+
+    /**
+     * One-time correction for SMS rows whose 12-hour stamp was stored without AM/PM.
+     * Uses the original [RawEventEntity.receivedAt] kept with each captured message.
+     * Manual and cash entries are never changed.
+     */
+    suspend fun repairTwelveHourSmsTimes(): Int = mutex.withLock {
+        if (settings.twelveHourSmsTimeRepairDone) return@withLock 0
+        val rawById = raws.all().associateBy { it.id }
+        var repaired = 0
+        for (txn in txns.allIncludingDeleted()) {
+            if (txn.source != EventSource.SMS.name) continue
+            val rawId = txn.rawEventId ?: continue
+            val raw = rawById[rawId] ?: continue
+            if (raw.source != EventSource.SMS.name) continue
+            val corrected = TwelveHourSmsRepair.correctedTimestamp(txn.timestamp, raw.receivedAt) ?: continue
+            txns.update(txn.copy(timestamp = corrected))
+            repaired++
+        }
+        settings.twelveHourSmsTimeRepairDone = true
+        repaired
     }
 
     /**
