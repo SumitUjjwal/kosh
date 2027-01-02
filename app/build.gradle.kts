@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = "0.1.0"
+        versionName = (findProperty("versionName") as String?) ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         (findProperty("abiFilter") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.let {
             ndk { abiFilters.addAll(it) }
