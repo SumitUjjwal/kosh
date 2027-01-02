@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "feat/**"
   pull_request:
     branches:
       - main
@@ -20,6 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,6 +43,101 @@ jobs:
           key: ${{ runner.os }}-m2-${{ hashFiles('app/build.gradle.kts') }}
           restore-keys: |
             ${{ runner.os }}-m2-
+
+      - name: Determine APK versionName
+        id: apk_version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          version_name="$(
+            awk '
+              /versionName[[:space:]]*=/ {
+                if (match($0, /"[0-9]+\.[0-9]+\.[0-9]+"/)) {
+                  value = substr($0, RSTART + 1, RLENGTH - 2)
+                  print value
+                  exit
+                }
+              }
+            ' app/build.gradle.kts
+          )"
+          if [ -z "$version_name" ]; then
+            echo "Could not read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          if [[ ! "$version_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "versionName must be major.minor.patch, got: ${version_name}"
+            exit 1
+          fi
+
+          echo "Read versionName ${version_name} from app/build.gradle.kts"
+          echo "version_name=${version_name}" >> "$GITHUB_OUTPUT"
+
+          app_version_name="$version_name"
+          release_version=""
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "${PR_NUMBER}" ]; then
+              echo "pull_request event is missing a pull request number"
+              exit 1
+            fi
+            app_version_name="${version_name}-pr.${PR_NUMBER}"
+          elif [ "$GIT_REF" = "refs/heads/main" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; }; then
+            tag_list="$(
+              git ls-remote --tags origin \
+                | awk '{print $2}' \
+                | sed 's#^refs/tags/##' \
+                | sed 's/\^{}$//' \
+                | sort -u
+            )"
+
+            major="${version_name%%.*}"
+            rest="${version_name#*.}"
+            minor="${rest%%.*}"
+            desired_tag="v${version_name}"
+            desired_exists=0
+            highest_patch=-1
+
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              if [ "$tag" = "$desired_tag" ]; then
+                desired_exists=1
+              fi
+              if [[ "$tag" =~ ^v${major}\.${minor}\.([0-9]+)$ ]]; then
+                this_patch="${BASH_REMATCH[1]}"
+                if [ "$this_patch" -gt "$highest_patch" ]; then
+                  highest_patch="$this_patch"
+                fi
+              fi
+            done <<< "$tag_list"
+
+            if [ "$desired_exists" -eq 0 ]; then
+              release_version="$version_name"
+            else
+              if [ "$highest_patch" -lt 0 ]; then
+                echo "Tag ${desired_tag} exists but no v${major}.${minor}.* release tags were found"
+                exit 1
+              fi
+              release_version="${major}.${minor}.$((highest_patch + 1))"
+            fi
+
+            if git ls-remote --tags origin "refs/tags/v${release_version}" | grep -q .; then
+              echo "Computed release tag v${release_version} already exists; refusing to overwrite it"
+              exit 1
+            fi
+
+            app_version_name="$release_version"
+            echo "Full release version: ${release_version}"
+          fi
+
+          echo "Building APK with versionName ${app_version_name}"
+          echo "app_version_name=${app_version_name}" >> "$GITHUB_OUTPUT"
+          echo "release_version=${release_version}" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION_NAME=${app_version_name}" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${release_version}" >> "$GITHUB_ENV"
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
@@ -76,7 +171,7 @@ jobs:
       - name: Build arm64 debug APK
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: ./gradlew assembleDebug -PabiFilter=arm64-v8a -PversionCode=$((1 + GITHUB_RUN_NUMBER))
+        run: ./gradlew assembleDebug -PabiFilter=arm64-v8a -PversionCode=$((1 + GITHUB_RUN_NUMBER)) -PversionName="${APP_VERSION_NAME}"
 
       - name: Copy APK
         run: cp app/build/outputs/apk/debug/app-debug.apk kosh-arm64-debug.apk
@@ -132,20 +227,50 @@ jobs:
           name: kosh-arm64-debug
           path: kosh-arm64-debug.apk
 
-      - name: Publish rolling latest-debug prerelease
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+      - name: Publish full GitHub release
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          notes="Automated arm64-v8a debug build from commit ${{ github.sha }} (${{ github.ref_name }})."
-          tag_ref="/repos/${GITHUB_REPOSITORY}/git/refs/tags/latest-debug"
+          if [ -z "${RELEASE_VERSION}" ]; then
+            echo "RELEASE_VERSION is empty"
+            exit 1
+          fi
+          tag="v${RELEASE_VERSION}"
+          if git ls-remote --tags origin "refs/tags/${tag}" | grep -q .; then
+            echo "Tag ${tag} already exists; refusing to move or overwrite a full release tag"
+            exit 1
+          fi
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists; refusing to overwrite it"
+            exit 1
+          fi
+          gh release create "${tag}" kosh-arm64-debug.apk \
+            --target "${GITHUB_SHA}" \
+            --title "Kosh v${RELEASE_VERSION}" \
+            --generate-notes \
+            --latest
+
+      - name: Publish pull request preview prerelease
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          VERSION_NAME: ${{ steps.apk_version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION_NAME}-pr.${PR_NUMBER}"
+          title="Kosh v${VERSION_NAME} PR #${PR_NUMBER} preview"
+          notes="Preview build for pull request #${PR_NUMBER} at commit ${HEAD_SHA}."
+          tag_ref="/repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}"
           tag_exists=0
           if gh api -H "Accept: application/vnd.github+json" "$tag_ref" >/dev/null 2>&1; then
             tag_exists=1
           fi
           release_exists=0
-          if gh release view latest-debug >/dev/null 2>&1; then
+          if gh release view "${tag}" >/dev/null 2>&1; then
             release_exists=1
           fi
 
@@ -154,41 +279,53 @@ jobs:
               --method PATCH \
               -H "Accept: application/vnd.github+json" \
               "$tag_ref" \
-              -f sha="${GITHUB_SHA}" \
+              -f sha="${HEAD_SHA}" \
               -F force=true
           elif [ "$release_exists" -eq 1 ]; then
             gh api \
               --method POST \
               -H "Accept: application/vnd.github+json" \
               "/repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/tags/latest-debug" \
-              -f sha="${GITHUB_SHA}"
+              -f ref="refs/tags/${tag}" \
+              -f sha="${HEAD_SHA}"
           fi
 
           if [ "$tag_exists" -eq 1 ] || [ "$release_exists" -eq 1 ]; then
             remote_sha="$(gh api -H "Accept: application/vnd.github+json" "$tag_ref" --jq '.object.sha')"
-            if [ "$remote_sha" != "${GITHUB_SHA}" ]; then
-              echo "latest-debug points at ${remote_sha}, expected ${GITHUB_SHA}"
+            if [ "$remote_sha" != "${HEAD_SHA}" ]; then
+              echo "${tag} points at ${remote_sha}, expected ${HEAD_SHA}"
               exit 1
             fi
           fi
 
           if [ "$release_exists" -eq 1 ]; then
-            gh release edit latest-debug \
-              --title "Latest Debug APK" \
-              --notes "$notes" \
+            gh release edit "${tag}" \
+              --title "${title}" \
+              --notes "${notes}" \
               --prerelease \
+              --latest=false \
               --draft=false \
-              --target "${GITHUB_SHA}"
-            gh release upload latest-debug kosh-arm64-debug.apk --clobber
+              --target "${HEAD_SHA}"
+            gh release upload "${tag}" kosh-arm64-debug.apk --clobber
           elif [ "$tag_exists" -eq 1 ]; then
-            gh release create latest-debug kosh-arm64-debug.apk --prerelease --title "Latest Debug APK" --notes "$notes" --verify-tag
+            gh release create "${tag}" kosh-arm64-debug.apk \
+              --prerelease \
+              --latest=false \
+              --title "${title}" \
+              --notes "${notes}" \
+              --target "${HEAD_SHA}" \
+              --verify-tag
           else
-            gh release create latest-debug kosh-arm64-debug.apk --prerelease --title "Latest Debug APK" --notes "$notes"
+            gh release create "${tag}" kosh-arm64-debug.apk \
+              --prerelease \
+              --latest=false \
+              --title "${title}" \
+              --notes "${notes}" \
+              --target "${HEAD_SHA}"
           fi
 
           remote_sha="$(gh api -H "Accept: application/vnd.github+json" "$tag_ref" --jq '.object.sha')"
-          if [ "$remote_sha" != "${GITHUB_SHA}" ]; then
-            echo "latest-debug points at ${remote_sha}, expected ${GITHUB_SHA}"
+          if [ "$remote_sha" != "${HEAD_SHA}" ]; then
+            echo "${tag} points at ${remote_sha}, expected ${HEAD_SHA}"
             exit 1
           fi
