@@ -11,7 +11,7 @@ import com.sumitujjwal.kosh.ingest.ReviewDispatcher
 import kotlinx.coroutines.launch
 
 /**
- * Reads transaction alerts from email apps' notifications (Gmail, Outlook, Samsung Email).
+ * Reads transaction alerts from email apps' notifications (Gmail, Outlook, and other mail apps).
  * Nothing leaves the device; only notifications from the allow-listed packages are inspected.
  */
 class KoshNotificationListenerService : NotificationListenerService() {

@@ -20,7 +20,7 @@ object GenericHeuristicParser {
         "(?i)(?:UPI\\s*(?:Ref(?:erence)?(?:\\s*(?:No|Number|ID))?\\.?)?|RRN|Ref(?:erence)?(?:\\s*(?:No|Number|ID))?\\.?|Txn(?:\\s*ID)?|IMPS|NEFT)\\s*[:#-]?\\s*([A-Za-z0-9/]{6,})",
     )
     private val DATE = Regex(
-        "\\b(\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?|\\d{1,2}[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?)\\b",
+        "\\b(\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\.?)?)?|\\d{1,2}[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\.?)?)?)(?![0-9A-Za-z])",
     )
     private val MERCHANT_AFTER = Regex(
         "(?i)\\b(?:to|at|towards|paid to|trf to|transfer to|info:|from:)\\s+(?:VPA\\s+)?(.+?)(?=\\s+(?:on|via|using|through|ref|upi|rrn|avl|available|bal|dated|date|by|from)\\b|\\s*\\(|[.;,](?:\\s|$)|$)",

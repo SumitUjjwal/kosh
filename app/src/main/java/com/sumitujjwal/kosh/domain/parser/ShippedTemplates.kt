@@ -29,7 +29,8 @@ object ShippedTemplates {
 
     private const val AMT = "(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)"
     private const val VPA = "([A-Za-z0-9._*\\-]+@[A-Za-z][A-Za-z0-9.\\-]*)"
-    private const val DATE = "(\\d{1,2}(?:[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?|[A-Za-z]{3,9}\\d{2,4})(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?|\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?)"
+    private const val TIME = "\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\.?)?"
+    private const val DATE = "(\\d{1,2}(?:[\\-/](?:\\d{1,2}|[A-Za-z]{3,9})(?:[\\-/]\\d{2,4})?|[A-Za-z]{3,9}\\d{2,4})(?:\\s+$TIME)?|\\d{4}[:\\-/]\\d{1,2}[:\\-/]\\d{1,2}(?:\\s+$TIME)?)"
 
     private fun rx(p: String) = Regex(p, RegexOption.IGNORE_CASE)
 

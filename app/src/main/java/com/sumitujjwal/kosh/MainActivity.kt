@@ -6,9 +6,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.sumitujjwal.kosh.ui.KoshRoot
 import com.sumitujjwal.kosh.ui.theme.KoshTheme
+import com.sumitujjwal.kosh.ui.theme.ThemePreference
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -16,8 +20,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val openReview = intent?.hasExtra(EXTRA_OPEN_REVIEW) == true
+        val app = application as KoshApp
         setContent {
-            KoshTheme {
+            val preference by app.settings.themePreference.collectAsState()
+            val darkTheme = when (preference) {
+                ThemePreference.LIGHT -> false
+                ThemePreference.DARK -> true
+                ThemePreference.SYSTEM -> isSystemInDarkTheme()
+            }
+            KoshTheme(darkTheme = darkTheme) {
                 KoshRoot(openReview = openReview)
             }
         }

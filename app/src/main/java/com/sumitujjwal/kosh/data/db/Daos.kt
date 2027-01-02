@@ -15,6 +15,9 @@ interface RawEventDao {
     @Query("SELECT * FROM raw_events WHERE fingerprint = :fp LIMIT 1")
     suspend fun byFingerprint(fp: String): RawEventEntity?
 
+    @Query("SELECT * FROM raw_events WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): RawEventEntity?
+
     @Query("UPDATE raw_events SET parseStatus = :status WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String)
 
@@ -51,6 +54,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE deletedAt IS NULL ORDER BY timestamp DESC, id DESC")
     suspend fun all(): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions")
+    suspend fun allIncludingDeleted(): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun byId(id: Long): TransactionEntity?
 
@@ -68,6 +74,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE timestamp BETWEEN :from AND :to")
     suspend fun between(from: Long, to: Long): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE deletedAt IS NULL AND timestamp >= :fromInclusive AND timestamp <= :toInclusive ORDER BY timestamp DESC, id DESC")
+    suspend fun activeBetween(fromInclusive: Long, toInclusive: Long): List<TransactionEntity>
 
     @Query("SELECT * FROM transactions WHERE deletedAt IS NULL AND direction = 'DEBIT' AND linkedRefundId IS NULL")
     suspend fun unrefundedDebits(): List<TransactionEntity>
@@ -91,6 +100,9 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET deletedAt = :now WHERE deletedAt IS NULL")
     suspend fun softDeleteAll(now: Long): Int
+
+    @Query("UPDATE transactions SET deletedAt = :now WHERE deletedAt IS NULL AND timestamp >= :fromInclusive AND timestamp <= :toInclusive")
+    suspend fun softDeleteBetween(fromInclusive: Long, toInclusive: Long, now: Long): Int
 
     @Query("UPDATE transactions SET deletedAt = NULL WHERE id = :id")
     suspend fun restore(id: Long)

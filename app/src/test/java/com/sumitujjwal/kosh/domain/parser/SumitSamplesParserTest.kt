@@ -152,4 +152,57 @@ class SumitSamplesParserTest {
         assertEquals(Direction.DEBIT, p.direction)
         assertEquals("5566", p.accountLast4)
     }
+
+    @Test
+    fun creditCardBillPaymentAcknowledgementsAreIgnored() {
+        val receivedAt = Samples.at(2026, 12, 13, 18, 0)
+        val acknowledgements = listOf(
+            "DEAR HDFCBANK CARDMEMBER, PAYMENT OF Rs. 25026.00 RECEIVED TOWARDS YOUR CREDIT CARD ENDING WITH 7969 ON 13-12-2026.YOUR AVAILABLE LIMIT IS RS. 72919.61",
+            "Payment of Rs.5,000.00 received towards your credit card ending 1234. Available limit Rs.40,000.00",
+            "INR 12000 credited to your credit card XX4411. Thank you.",
+            "Credit card payment received for Rs.8,250.00 on card ending 7788.",
+            "Rs.3,400.00 payment towards your credit card XX9090 was successful.",
+            "Bill payment received for your credit card ending 2211 of INR 9,999.00.",
+            "Thank you for payment of Rs.1500 towards your HDFC Bank Credit Card XX7969.",
+        )
+        acknowledgements.forEach { body ->
+            assertNull(body, TransactionParser.parse(Samples.sms(body, receivedAt, "VM-HDFCBK")))
+        }
+    }
+
+    @Test
+    fun salaryRefundUpiAndBankCreditsStillParse() {
+        val salary = TransactionParser.parse(
+            Samples.sms(
+                "INR 85,000.00 credited to A/c XX1029 on 01-12-2026 towards SALARY. Avl Bal INR 92,410.00",
+                Samples.at(2026, 12, 1, 10, 0),
+            ),
+        )
+        assertNotNull(salary)
+        assertEquals(Direction.CREDIT, salary!!.direction)
+        assertEquals(8_500_000L, salary.amountPaise)
+
+        val refund = TransactionParser.parse(
+            Samples.sms(
+                "Rs.295.00 refund credited to A/c ...1029 from ZEPTO on 26-12-2026. Avlbl Amt:Rs.4362.41",
+                Samples.at(2026, 12, 26, 15, 0),
+            ),
+        )
+        assertNotNull(refund)
+        assertEquals(Direction.CREDIT, refund!!.direction)
+
+        val upiCredit = TransactionParser.parse(
+            Samples.sms(
+                "Rs.1,200.00 credited to your account XX7215 on 04-12-26 from priya@oksbi (UPI Ref: 670409143199).",
+                Samples.at(2026, 12, 4, 19, 0),
+            ),
+        )
+        assertNotNull(upiCredit)
+        assertEquals(Direction.CREDIT, upiCredit!!.direction)
+        assertEquals(120_000L, upiCredit.amountPaise)
+
+        val bob = TransactionParser.parse(Samples.sms(Samples.BOB_CREDIT, Samples.at(2026, 8, 5, 14, 57)))
+        assertNotNull(bob)
+        assertEquals(Direction.CREDIT, bob!!.direction)
+    }
 }

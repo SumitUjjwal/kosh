@@ -17,6 +17,7 @@ import com.sumitujjwal.kosh.domain.bin.RecycleBin
 import com.sumitujjwal.kosh.domain.model.Category
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
 import com.sumitujjwal.kosh.domain.model.CategoryOption
+import com.sumitujjwal.kosh.domain.model.MerchantNames
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import com.sumitujjwal.kosh.domain.model.Direction
@@ -29,6 +30,8 @@ import com.sumitujjwal.kosh.domain.model.TxnStatus
 import com.sumitujjwal.kosh.domain.parser.ShippedTemplates
 import com.sumitujjwal.kosh.domain.parser.TemplateLearner
 import com.sumitujjwal.kosh.domain.parser.TransactionParser
+import com.sumitujjwal.kosh.domain.parser.TwelveHourSmsRepair
+import com.sumitujjwal.kosh.export.JsonImporter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +42,23 @@ sealed class IngestResult {
     data class Merged(val txn: TransactionEntity) : IngestResult()
     data object DuplicateEvent : IngestResult()
     data object NotATransaction : IngestResult()
+}
+
+data class ImportCommitResult(
+    val imported: Int,
+    val duplicatesSkipped: Int,
+    val invalidSkipped: Int,
+    val error: String? = null,
+) {
+    fun describe(): String = when {
+        error != null -> error
+        imported == 0 && duplicatesSkipped == 0 && invalidSkipped == 0 -> "Nothing to import"
+        else -> buildString {
+            append("Imported $imported")
+            if (duplicatesSkipped > 0) append(" · skipped $duplicatesSkipped duplicate${if (duplicatesSkipped == 1) "" else "s"}")
+            if (invalidSkipped > 0) append(" · skipped $invalidSkipped invalid")
+        }
+    }
 }
 
 data class ManualExpense(
@@ -91,6 +111,28 @@ class TransactionRepository(
                 ),
             )
         }
+    }
+
+    /**
+     * One-time correction for SMS rows whose 12-hour stamp was stored without AM/PM.
+     * Uses the original [RawEventEntity.receivedAt] kept with each captured message.
+     * Manual and cash entries are never changed.
+     */
+    suspend fun repairTwelveHourSmsTimes(): Int = mutex.withLock {
+        if (settings.twelveHourSmsTimeRepairDone) return@withLock 0
+        val rawById = raws.all().associateBy { it.id }
+        var repaired = 0
+        for (txn in txns.allIncludingDeleted()) {
+            if (txn.source != EventSource.SMS.name) continue
+            val rawId = txn.rawEventId ?: continue
+            val raw = rawById[rawId] ?: continue
+            if (raw.source != EventSource.SMS.name) continue
+            val corrected = TwelveHourSmsRepair.correctedTimestamp(txn.timestamp, raw.receivedAt) ?: continue
+            txns.update(txn.copy(timestamp = corrected))
+            repaired++
+        }
+        settings.twelveHourSmsTimeRepairDone = true
+        repaired
     }
 
     /**
@@ -258,24 +300,35 @@ class TransactionRepository(
         learnRule: Boolean = true,
     ) = mutex.withLock {
         val txn = txns.byId(txnId) ?: return@withLock
-        val display = merchantName?.trim()?.takeIf { it.isNotEmpty() } ?: txn.merchantDisplay
+        val incomingName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
+        val display = incomingName ?: txn.merchantDisplay
+        val incomingKey = incomingName?.let(TransactionParser::merchantKey)
+        val key = when {
+            incomingKey != null && (
+                txn.merchantKey.isNullOrBlank() ||
+                    MerchantNames.isGenericPlaceholder(txn.merchantDisplay) ||
+                    MerchantNames.isGenericPlaceholder(txn.merchantKey)
+                ) -> incomingKey
+            else -> txn.merchantKey ?: incomingKey ?: TransactionParser.merchantKey(display)
+        }
         txns.update(
             txn.copy(
                 categoryId = categoryId,
                 status = TxnStatus.CONFIRMED.name,
                 merchantDisplay = display,
+                merchantKey = key,
                 reviewDeferred = false,
             ),
         )
-        val pattern = txn.merchantKey ?: TransactionParser.merchantKey(display)
-        if (learnRule && pattern != null && categoryId != Category.TRANSFER.id) {
-            val existing = rules.byPattern(pattern)
+        val pattern = key
+        if (learnRule && categoryId != Category.TRANSFER.id && MerchantNames.canLearnRule(display, pattern)) {
+            val existing = rules.byPattern(pattern!!)
             rules.upsert(
                 MerchantRuleEntity(
                     id = existing?.id ?: 0,
                     pattern = pattern,
                     categoryId = categoryId,
-                    displayName = merchantName?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.displayName,
+                    displayName = incomingName ?: existing?.displayName ?: display,
                     matchCount = (existing?.matchCount ?: 0) + 1,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                 ),
@@ -285,6 +338,19 @@ class TransactionRepository(
                 txns.update(it.copy(categoryId = categoryId, status = TxnStatus.AUTO.name))
             }
         }
+    }
+
+    /** Rename a stored spend without changing amount, date, UTR, source, or SMS dedupe identity. */
+    suspend fun updateMerchant(txnId: Long, merchantName: String) = mutex.withLock {
+        val txn = txns.byId(txnId) ?: return@withLock
+        val display = merchantName.trim().replace(Regex("\\s+"), " ")
+        if (display.isEmpty()) return@withLock
+        txns.update(
+            txn.copy(
+                merchantDisplay = display,
+                merchantKey = TransactionParser.merchantKey(display),
+            ),
+        )
     }
 
     suspend fun markTransferOrIgnore(txnId: Long) = mutex.withLock {
@@ -306,6 +372,22 @@ class TransactionRepository(
     /** Soft-delete every active transaction. Returns how many were moved to the Bin. */
     suspend fun resetAllTransactions(now: Long = System.currentTimeMillis()): Int = mutex.withLock {
         txns.softDeleteAll(now)
+    }
+
+    suspend fun activeInRange(fromInclusive: Long, toInclusive: Long): List<TransactionEntity> =
+        txns.activeBetween(fromInclusive, toInclusive)
+
+    /**
+     * Soft-delete active transactions whose timestamps fall in [[fromInclusive], [toInclusive]].
+     * Rows move to the Recycle Bin the same way as [resetAllTransactions], including manual entries.
+     */
+    suspend fun resetTransactionsInRange(
+        fromInclusive: Long,
+        toInclusive: Long,
+        now: Long = System.currentTimeMillis(),
+    ): Int = mutex.withLock {
+        if (fromInclusive > toInclusive) return@withLock 0
+        txns.softDeleteBetween(fromInclusive, toInclusive, now)
     }
 
     suspend fun restoreFromBin(txnId: Long) = txns.restore(txnId)
@@ -375,6 +457,47 @@ class TransactionRepository(
     suspend fun allNow(): List<TransactionEntity> = txns.all()
 
     suspend fun byId(id: Long): TransactionEntity? = txns.byId(id)
+
+    suspend fun previewImport(json: String): JsonImporter.Classification {
+        val parsed = JsonImporter.parse(json)
+        return JsonImporter.classify(parsed, txns.allIncludingDeleted(), catalogNow())
+    }
+
+    /**
+     * Insert classified import rows as IMPORT-sourced transactions.
+     * Re-checks duplicates against the live ledger so a second import of the same file is a no-op.
+     * Imported spends never enqueue review notifications.
+     */
+    suspend fun commitImport(json: String): ImportCommitResult = mutex.withLock {
+        val preview = JsonImporter.classify(JsonImporter.parse(json), txns.allIncludingDeleted(), catalogNow())
+        if (preview.parseError != null) {
+            return@withLock ImportCommitResult(0, preview.duplicateCount, preview.invalidCount, preview.parseError)
+        }
+        preview.fresh.forEach { row ->
+            val parsed = row.parsed
+            txns.insert(
+                TransactionEntity(
+                    amountPaise = parsed.amountPaise,
+                    direction = parsed.direction.name,
+                    merchantDisplay = parsed.merchant?.ifBlank { null } ?: if (parsed.direction == Direction.CREDIT) "Income" else "Imported",
+                    merchantKey = TransactionParser.merchantKey(parsed.merchant),
+                    categoryId = row.categoryId,
+                    instrumentType = parsed.instrument.name,
+                    accountLast4 = parsed.accountLast4,
+                    bankName = parsed.bank,
+                    referenceId = parsed.referenceId,
+                    timestamp = parsed.timestamp,
+                    source = EventSource.IMPORT.name,
+                    status = row.status.name,
+                    note = parsed.note,
+                    viaUpi = parsed.instrument == InstrumentType.UPI,
+                    reviewNotified = true,
+                    reviewDeferred = false,
+                ),
+            )
+        }
+        ImportCommitResult(preview.newCount, preview.duplicateCount, preview.invalidCount, null)
+    }
 
     companion object {
         fun fingerprint(source: EventSource, origin: String?, text: String, receivedAt: Long): String {

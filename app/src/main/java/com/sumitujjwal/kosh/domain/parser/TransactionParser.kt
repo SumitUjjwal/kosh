@@ -193,7 +193,9 @@ object TransactionParser {
     /**
      * Parses the date formats seen in Indian bank alerts:
      * `28-12`, `27-12-26`, `04-Dec-26`, `28-December-2026`, `05-08-2026 14:56:51`,
-     * `2026:12:26 12:51:59`, `2026-12-26`, `28/12/2026`. Missing years use the received year.
+     * `2026:12:26 12:51:59`, `2026-12-26`, `28/12/2026`, optional `AM`/`PM` after the time.
+     * Missing years use the received year. A 12-hour stamp with no AM/PM is resolved against
+     * [receivedAt] when the parsed day is within about one day of the message.
      */
     /**
      * Real-time bank SMS alerts arrive within seconds/minutes of the transaction.
@@ -205,11 +207,17 @@ object TransactionParser {
         return abs(parsedMs - message.receivedAt) <= maxDriftDays * 24L * 60 * 60 * 1000
     }
 
+    /** Optional AM/PM (any case, optional space, also `a.m.` / `p.m.`) after a clock time. */
+    internal const val AMPM_SUFFIX = "(?:\\s*[AaPp]\\.?[Mm]\\.?)?"
+
+    private val TIME_WITH_OPTIONAL_AMPM =
+        Regex("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?$AMPM_SUFFIX\\s*$")
+
     fun parseDate(raw: String, receivedAt: Long): Long? {
         val s = raw.trim()
         val received = Instant.ofEpochMilli(receivedAt).atZone(zone)
         val receivedDate = received.toLocalDate()
-        val time = Regex("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*$").find(s.substringAfter(' ', ""))
+        val time = TIME_WITH_OPTIONAL_AMPM.find(s.substringAfter(' ', s))
         var day: Int? = null
         var month: Int? = null
         var year: Int? = null
@@ -257,7 +265,14 @@ object TransactionParser {
         val resolved = date ?: return null
         return try {
             val lt = if (time != null) {
-                LocalTime.of(time.groupValues[1].toInt(), time.groupValues[2].toInt(), time.groupValues[3].ifEmpty { "0" }.toInt())
+                resolveClockTime(
+                    hour = time.groupValues[1].toInt(),
+                    minute = time.groupValues[2].toInt(),
+                    second = time.groupValues[3].ifEmpty { "0" }.toInt(),
+                    ampmRaw = time.value,
+                    date = resolved,
+                    received = received,
+                )
             } else if (resolved == receivedDate) {
                 received.toLocalTime()
             } else {
@@ -268,6 +283,48 @@ object TransactionParser {
             null
         }
     }
+
+    /**
+     * Builds a [LocalTime] from a parsed clock. Explicit AM/PM is converted to 24-hour
+     * (12 AM = 00, 12 PM = 12). Hours 0 and 13..23 stay as-is. Hours 1..12 with no AM/PM
+     * pick `h` or `h+12` (12 → 12 or 0) whichever is closer to [received], but only when
+     * [date] is the same day as or within one day of the received date.
+     */
+    internal fun resolveClockTime(
+        hour: Int,
+        minute: Int,
+        second: Int,
+        ampmRaw: String,
+        date: LocalDate,
+        received: java.time.ZonedDateTime,
+    ): LocalTime {
+        val ampm = AMPM_TOKEN.find(ampmRaw)?.value
+        if (ampm != null && hour in 1..12) {
+            val pm = ampm.contains('p', ignoreCase = true)
+            val h24 = when {
+                pm && hour < 12 -> hour + 12
+                !pm && hour == 12 -> 0
+                else -> hour
+            }
+            return LocalTime.of(h24, minute, second)
+        }
+        if (hour == 0 || hour in 13..23 || hour !in 1..12) {
+            return LocalTime.of(hour, minute, second)
+        }
+        val as24 = hour
+        val flipped = if (hour == 12) 0 else hour + 12
+        val dayDrift = abs(ChronoUnit.DAYS.between(date, received.toLocalDate()))
+        if (dayDrift > 1) {
+            return LocalTime.of(as24, minute, second)
+        }
+        val asIs = LocalDateTime.of(date, LocalTime.of(as24, minute, second)).atZone(zone).toInstant().toEpochMilli()
+        val alt = LocalDateTime.of(date, LocalTime.of(flipped, minute, second)).atZone(zone).toInstant().toEpochMilli()
+        val receivedMs = received.toInstant().toEpochMilli()
+        val chosen = if (abs(alt - receivedMs) < abs(asIs - receivedMs)) flipped else as24
+        return LocalTime.of(chosen, minute, second)
+    }
+
+    private val AMPM_TOKEN = Regex("(?i)[ap]\\.?m\\.?")
 
     @Suppress("unused")
     private val keepFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)

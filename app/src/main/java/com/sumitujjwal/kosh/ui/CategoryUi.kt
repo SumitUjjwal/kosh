@@ -6,23 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,14 +27,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
 import com.sumitujjwal.kosh.domain.model.CategoryOption
+import com.sumitujjwal.kosh.ui.theme.KoshType
+import com.sumitujjwal.kosh.ui.theme.LocalKoshPalette
 import kotlinx.coroutines.launch
 
 /** Category chips (built-in + custom) with a "+ New" chip that opens the create dialog. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CategoryPicker(
     current: String?,
@@ -49,43 +46,17 @@ fun CategoryPicker(
     onCreateCategory: (suspend (String, Int) -> String?)?,
     allowDeselect: Boolean = false,
 ) {
-    var showCreate by remember { mutableStateOf(false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { c ->
-            FilterChip(
-                selected = current == c.id,
-                onClick = { if (allowDeselect && current == c.id) onPick("") else onPick(c.id) },
-                label = { Text("${c.emoji} ${c.label}") },
-                leadingIcon = if (c.custom) {
-                    { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(c.color))) }
-                } else {
-                    null
-                },
-            )
-        }
-        if (onCreateCategory != null) {
-            AssistChip(onClick = { showCreate = true }, label = { Text("+ New") })
-        }
-    }
-    if (showCreate && onCreateCategory != null) {
-        NewCategoryDialog(
-            onDismiss = { showCreate = false },
-            onCreate = onCreateCategory,
-            onCreated = { id ->
-                showCreate = false
-                onPick(id)
-            },
-        )
-    }
+    CategoryPills(current, options, onPick, onCreateCategory, allowDeselect)
 }
 
 @Composable
 fun ColorSwatchRow(selected: Int, onSelect: (Int) -> Unit) {
+    val palette = LocalKoshPalette.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CategoryCatalog.palette.forEachIndexed { i, c ->
             Box(
-                Modifier.size(28.dp).clip(CircleShape).background(Color(c))
-                    .then(if (i == selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                Modifier.size(28.dp).clip(CircleShape).background(categorySwatch(c))
+                    .then(if (i == selected) Modifier.border(2.dp, palette.ink, CircleShape) else Modifier)
                     .clickable { onSelect(i) },
             )
         }
@@ -103,38 +74,34 @@ fun NewCategoryDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val palette = LocalKoshPalette.current
+    TrackOverlay(true)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New category") },
+        containerColor = palette.paper,
+        titleContentColor = palette.ink,
+        textContentColor = palette.ink,
+        title = { Text("New category", style = KoshType.section, color = palette.ink) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; error = null },
-                    label = { Text("Category name") },
-                    singleLine = true,
-                    isError = error != null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Colour", style = MaterialTheme.typography.labelLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                UnderlineField(name, { name = it; error = null }, "Category name")
+                Text("COLOUR", style = KoshType.kicker, color = palette.faint)
                 ColorSwatchRow(color) { color = it }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { Text(it, color = palette.sienna, style = KoshType.sub) }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = !busy && name.isNotBlank(),
-                onClick = {
-                    busy = true
-                    scope.launch {
-                        val id = onCreate(name, color)
-                        busy = false
-                        if (id == null) error = "That name is empty, too long, or already used" else onCreated(id)
-                    }
-                },
-            ) { Text("Add") }
+            QuietLink("Add", color = palette.ink) {
+                if (busy || name.isBlank()) return@QuietLink
+                busy = true
+                scope.launch {
+                    val id = onCreate(name, color)
+                    busy = false
+                    if (id == null) error = "That name is empty, too long, or already used" else onCreated(id)
+                }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { QuietLink("Cancel", onClick = onDismiss) },
     )
 }
 
@@ -145,13 +112,82 @@ fun ConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    stacked: Boolean = false,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
+    val palette = LocalKoshPalette.current
+    TrackOverlay(true)
+    if (!stacked) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = palette.paper,
+            titleContentColor = palette.ink,
+            textContentColor = palette.muted,
+            title = { Text(title, style = KoshType.section, color = palette.ink) },
+            text = { Text(message, style = KoshType.sub, color = palette.muted) },
+            confirmButton = {
+                QuietLink(confirmLabel, color = palette.sienna) {
+                    onConfirm()
+                    onDismiss()
+                }
+            },
+            dismissButton = { QuietLink("Cancel", onClick = onDismiss) },
+        )
+        return
+    }
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(palette.scrim)
+                .editorialClickable(pressedScale = 1f, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp)
+                    .shadow(18.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(palette.paper)
+                    .border(1.dp, palette.sheetBorder, RoundedCornerShape(22.dp))
+                    .editorialClickable(pressedScale = 1f) {}
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+            ) {
+                Text(title, style = KoshType.section, color = palette.ink)
+                Spacer(Modifier.height(10.dp))
+                Text(message, style = KoshType.sub, color = palette.muted)
+                Spacer(Modifier.height(22.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(1.dp, palette.pillBorder, RoundedCornerShape(999.dp))
+                        .editorialClickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Cancel", style = KoshType.save, color = palette.ink)
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.sienna)
+                        .editorialClickable {
+                            onConfirm()
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(confirmLabel, style = KoshType.save, color = palette.onFill)
+                }
+            }
+        }
+    }
+}

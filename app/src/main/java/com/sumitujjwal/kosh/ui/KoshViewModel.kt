@@ -4,14 +4,18 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sumitujjwal.kosh.KoshApp
+import com.sumitujjwal.kosh.data.ImportCommitResult
 import com.sumitujjwal.kosh.data.ManualExpense
+import com.sumitujjwal.kosh.export.JsonImporter
 import com.sumitujjwal.kosh.data.db.MerchantRuleEntity
 import com.sumitujjwal.kosh.data.db.ParserTemplateEntity
 import com.sumitujjwal.kosh.data.db.TransactionEntity
 import com.sumitujjwal.kosh.domain.model.CategoryCatalog
+import com.sumitujjwal.kosh.domain.model.Direction
 import com.sumitujjwal.kosh.domain.model.InstrumentType
 import com.sumitujjwal.kosh.domain.quiet.QuietHoursConfig
 import com.sumitujjwal.kosh.ingest.SmsBackfill
+import com.sumitujjwal.kosh.ui.theme.ThemePreference
 import com.sumitujjwal.kosh.work.QuietHoursSummaryWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +43,7 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
         repo.parserTemplates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val quietHours: StateFlow<QuietHoursConfig> = app.settings.quietHours
     val backfillDays: StateFlow<Int> = app.settings.backfillDays
+    val themePreference: StateFlow<ThemePreference> = app.settings.themePreference
 
     val backfillStatus = MutableStateFlow(app.settings.lastBackfillSummary)
     val backfillRunning = MutableStateFlow(false)
@@ -46,7 +51,14 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
 
     val encrypted: Boolean get() = com.sumitujjwal.kosh.data.db.KoshDatabase.encrypted
 
-    fun addManual(amountPaise: Long, merchant: String, categoryId: String?, instrument: InstrumentType, note: String?) {
+    fun addManual(
+        amountPaise: Long,
+        merchant: String,
+        categoryId: String?,
+        instrument: InstrumentType,
+        note: String?,
+        direction: Direction = Direction.DEBIT,
+    ) {
         viewModelScope.launch {
             repo.addManual(
                 ManualExpense(
@@ -56,6 +68,7 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
                     instrumentType = instrument,
                     timestamp = System.currentTimeMillis(),
                     note = note,
+                    direction = direction,
                 ),
             )
         }
@@ -63,6 +76,10 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirm(txnId: Long, categoryId: String, merchantName: String?, learnRule: Boolean) {
         viewModelScope.launch { repo.confirmCategory(txnId, categoryId, merchantName, learnRule) }
+    }
+
+    fun renameMerchant(txnId: Long, merchantName: String) {
+        viewModelScope.launch { repo.updateMerchant(txnId, merchantName) }
     }
 
     fun ignore(txnId: Long) {
@@ -79,6 +96,8 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBackfillDays(days: Int) = app.settings.setBackfillDays(days)
+
+    fun setThemePreference(preference: ThemePreference) = app.settings.setThemePreference(preference)
 
     fun runBackfill() {
         if (backfillRunning.value) return
@@ -107,6 +126,9 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Recycle Bin ----
     fun moveToBin(id: Long) { viewModelScope.launch { repo.moveToBin(id) } }
     fun resetAll() { viewModelScope.launch { repo.resetAllTransactions() } }
+    fun resetRange(fromInclusive: Long, toInclusive: Long) {
+        viewModelScope.launch { repo.resetTransactionsInRange(fromInclusive, toInclusive) }
+    }
     fun restore(id: Long) { viewModelScope.launch { repo.restoreFromBin(id) } }
     fun restoreAll() { viewModelScope.launch { repo.restoreAllFromBin() } }
     fun deleteForever(id: Long) { viewModelScope.launch { repo.deleteForever(id) } }
@@ -117,4 +139,8 @@ class KoshViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCategory(id: String) { viewModelScope.launch { repo.deleteCustomCategory(id) } }
 
     suspend fun exportRows(): List<TransactionEntity> = repo.allNow()
+
+    suspend fun previewImport(json: String): JsonImporter.Classification = repo.previewImport(json)
+
+    suspend fun commitImport(json: String): ImportCommitResult = repo.commitImport(json)
 }
